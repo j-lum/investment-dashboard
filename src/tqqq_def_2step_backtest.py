@@ -1,0 +1,489 @@
+"""
+Two-Step (2-State: TQQQ <-> DEF) Strategy Backtesting & Optimization Suite
+==========================================================================
+Leaves the existing 3-state strategy (A_RVol_v3_Live_Dashboard_Corrected.ipynb / src/arvol_v3.py)
+completely untouched and develops a new 2-state regime strategy that moves directly between
+TQQQ (3x Nasdaq-100) and DEF (Defensive Momentum Sleeve: TLT / GLD / XLU / XLE / BIL Cash).
+
+Backtesting Libraries Integrated:
+1. Numba + VectorBT (`numba.njit` + `vectorbt`): High-speed JIT-compiled stateful regime simulation
+   & multi-asset portfolio analytics across tens of thousands of parameter combinations.
+2. Optuna (`optuna`): Bayesian TPE hyperparameter & rule-structure optimization.
+3. `backtesting.py` (`backtesting.Backtest`, `Strategy`): Event-driven bar-by-bar cross-validation
+   and built-in `.optimize()` grid verification.
+"""
+
+import math
+import time
+import warnings
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+from numba import njit
+
+warnings.filterwarnings("ignore")
+
+# ---------------------------------------------------------------------------
+# 1. Universe & Baseline Constants (matching A-RVol v3 notebook)
+# ---------------------------------------------------------------------------
+RISK_ON_3X = "TQQQ"
+RISK_ON_2X = "QLD"
+SIGNAL_EQUITY = "QQQ"
+SIGNAL_TREND = "SPY"
+CREDIT_HY = "HYG"
+CREDIT_IG = "LQD"
+DEFENSIVE_SLEEVE = ["TLT", "GLD", "XLU", "XLE"]
+CASH_TICKER = "BIL"
+ALL_TICKERS = [SIGNAL_EQUITY, SIGNAL_TREND, CREDIT_HY, CREDIT_IG] + DEFENSIVE_SLEEVE + [RISK_ON_3X, RISK_ON_2X, CASH_TICKER]
+
+HISTORY_START = "2018-01-01"
+ANNUALIZE = 252
+
+
+def download_market_data(start_date: str = HISTORY_START, end_date: Optional[str] = "2026-10-28") -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Download dividend-adjusted Close and Open prices matching the notebook's integrity guards."""
+    raw = yf.download(ALL_TICKERS, start=start_date, end=end_date, interval="1d", auto_adjust=False, actions=False, progress=False)
+    if raw is None or len(raw) == 0:
+        raise RuntimeError("yfinance returned no data.")
+
+    def _extract(field: str) -> pd.DataFrame:
+        out = raw[field].copy() if isinstance(raw.columns, pd.MultiIndex) else raw[[field]].copy()
+        out = out.reindex(columns=ALL_TICKERS)
+        out.index = pd.to_datetime(out.index)
+        if getattr(out.index, "tz", None) is not None:
+            out.index = out.index.tz_localize(None)
+        out.index = out.index.normalize()
+        return out.sort_index()
+
+    px_adj = _extract("Adj Close")
+    px_raw = _extract("Close")
+    op_raw = _extract("Open")
+
+    common_idx = px_adj.dropna().index.intersection(px_raw.dropna().index)
+    px_adj, px_raw, op_raw = px_adj.loc[common_idx], px_raw.loc[common_idx], op_raw.loc[common_idx]
+
+    px_open_raw = op_raw.where(op_raw > 0, px_raw)
+    px_open_adj = (px_open_raw * (px_adj / px_raw)).where(op_raw > 0, px_adj)
+    return px_adj, px_open_adj
+
+
+# ---------------------------------------------------------------------------
+# 2. Defensive Sleeve Precomputation (with configurable momentum / extension)
+# ---------------------------------------------------------------------------
+def compute_defensive_picks(
+    px_c: pd.DataFrame,
+    mom_long_days: int = 90,
+    mom_short_days: int = 30,
+    ext_sma_window: int = 50,
+    ext_max_pct: float = 15.0,
+    rank_by: str = "mom_long",
+) -> Tuple[np.ndarray, List[str]]:
+    """
+    Vectorized daily top defensive asset selection across TLT, GLD, XLU, XLE, falling back to BIL.
+    Returns:
+      - pick_idx: int32 array of length N giving the column index in `asset_names` selected at each session close.
+      - asset_names: ['TQQQ', 'QLD', 'TLT', 'GLD', 'XLU', 'XLE', 'BIL']
+    """
+    asset_names = [RISK_ON_3X, RISK_ON_2X] + DEFENSIVE_SLEEVE + [CASH_TICKER]
+    n = len(px_c)
+    def_prices = px_c[DEFENSIVE_SLEEVE].values  # shape (n, 4)
+
+    mom_long = np.full_like(def_prices, -999.0)
+    mom_short = np.full_like(def_prices, -999.0)
+    if n > mom_long_days:
+        mom_long[mom_long_days:] = (def_prices[mom_long_days:] / def_prices[:-mom_long_days] - 1.0) * 100.0
+    if n > mom_short_days:
+        mom_short[mom_short_days:] = (def_prices[mom_short_days:] / def_prices[:-mom_short_days] - 1.0) * 100.0
+
+    sma = pd.DataFrame(def_prices).rolling(ext_sma_window).mean().values
+    ext = (def_prices / sma - 1.0) * 100.0
+
+    qualifies = (mom_long > 0.0) & (mom_short > 0.0) & (ext < ext_max_pct) & ~np.isnan(ext)
+    if rank_by == "mom_short":
+        score = np.where(qualifies, mom_short, -1e9)
+    elif rank_by == "blend":
+        score = np.where(qualifies, 0.5 * mom_long + 0.5 * mom_short, -1e9)
+    else:
+        score = np.where(qualifies, mom_long, -1e9)
+
+    best_def_col = np.argmax(score, axis=1)  # 0..3 corresponding to TLT, GLD, XLU, XLE
+    any_qual = qualifies.any(axis=1)
+
+    # Map to asset_names index: TQQQ=0, QLD=1, TLT=2, GLD=3, XLU=4, XLE=5, BIL=6
+    pick_idx = np.where(any_qual, best_def_col + 2, 6).astype(np.int32)
+    return pick_idx, asset_names
+
+
+# ---------------------------------------------------------------------------
+# 3. Signal Feature Matrix Precomputation
+# ---------------------------------------------------------------------------
+def precompute_signal_features(
+    px_c: pd.DataFrame,
+    rvol_window: int = 15,
+    vr_baseline_window: int = 252,
+    sma_window: int = 200,
+    credit_lookback: int = 20,
+    donchian_window: int = 40,
+    recovery_low_window: int = 5,
+) -> Dict[str, np.ndarray]:
+    q = px_c[SIGNAL_EQUITY]
+    spy = px_c[SIGNAL_TREND]
+
+    qqq_logret = np.log(q / q.shift(1))
+    rvol = qqq_logret.rolling(rvol_window).std(ddof=1) * math.sqrt(ANNUALIZE) * 100.0
+    rvol_base = rvol.rolling(vr_baseline_window).mean()
+    vr = rvol / rvol_base
+
+    spy_sma = spy.rolling(sma_window).mean()
+    spy_dist = (spy / spy_sma - 1.0) * 100.0
+
+    qqq_sma200 = q.rolling(sma_window).mean()
+    qqq_dist = (q / qqq_sma200 - 1.0) * 100.0
+
+    credit_ratio = px_c[CREDIT_HY] / px_c[CREDIT_IG]
+    credit_chg = (credit_ratio / credit_ratio.shift(credit_lookback) - 1.0) * 100.0
+
+    qqq_donchian_low = q.shift(1).rolling(donchian_window).min()
+    is_donchian_low = (q <= qqq_donchian_low).values
+
+    qqq_5d_low = q.shift(1).rolling(recovery_low_window).min()
+    bounce_pct_actual = ((q / qqq_5d_low - 1.0) * 100.0).values
+
+    valid_mask = (
+        rvol.notna()
+        & vr.notna()
+        & spy_dist.notna()
+        & credit_chg.notna()
+        & qqq_donchian_low.notna()
+        & qqq_5d_low.notna()
+    ).values
+    start_idx = int(np.argmax(valid_mask))
+
+    return {
+        "qqq_close": q.values.astype(np.float64),
+        "rvol": rvol.values.astype(np.float64),
+        "vr": vr.values.astype(np.float64),
+        "spy_dist": spy_dist.values.astype(np.float64),
+        "qqq_dist": qqq_dist.values.astype(np.float64),
+        "credit_chg": credit_chg.values.astype(np.float64),
+        "is_donchian_low": is_donchian_low.astype(np.bool_),
+        "bounce_pct_actual": bounce_pct_actual.astype(np.float64),
+        "start_idx": start_idx,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. Numba JIT-Compiled 2-State (TQQQ <-> DEF) Engine + Next-Open Pricing
+# ---------------------------------------------------------------------------
+@njit(cache=True)
+def simulate_2state_numba(
+    start_idx: int,
+    rvol: np.ndarray,
+    vr: np.ndarray,
+    trend_dist: np.ndarray,
+    credit_chg: np.ndarray,
+    is_donchian_low: np.ndarray,
+    bounce_pct_actual: np.ndarray,
+    def_pick_idx: np.ndarray,
+    close_mat: np.ndarray,
+    open_mat: np.ndarray,
+    # --- Exit rules (TQQQ -> DEF) ---
+    exit_rvol: float,
+    exit_vr: float,
+    exit_spy: float,
+    use_credit_exit: bool,
+    exit_credit: float,
+    use_donchian_exit: bool,
+    donchian_rvol_ge: float,
+    # Trend-conditioned exit buffer: if trend_dist > bull_spy_thr, add bull_rvol_buf to exit_rvol and bull_vr_buf to exit_vr
+    bull_spy_thr: float,
+    bull_rvol_buf: float,
+    bull_vr_buf: float,
+    # --- Entry rules (DEF -> TQQQ) ---
+    entry_rvol: float,
+    entry_vr: float,
+    entry_spy: float,
+    # entry_logic_mode:
+    #   0 = ALL (rvol < entry_rvol AND vr < entry_vr AND trend_dist > entry_spy)
+    #   1 = ANY_VOL_AND_TREND ((rvol < entry_rvol OR vr < entry_vr) AND trend_dist > entry_spy)
+    #   2 = ALL_OR_FAST_BOUNCE (ALL condition OR (bounce_pct_actual >= bounce_pct AND vr < entry_vr * 1.15 AND trend_dist > entry_spy - 2.0))
+    entry_logic_mode: int,
+    # --- Donchian recovery rules ---
+    # donchian_rec_mode:
+    #   0 = ignore Donchian gate on re-entry (core gates only)
+    #   1 = require (bounce OR timeout) IN ADDITION TO core gates (notebook default)
+    #   2 = allow (bounce AND trend_dist > entry_spy) OR core gates
+    donchian_rec_mode: int,
+    recovery_bounce_pct: float,
+    recovery_timeout_days: int,
+    # --- Holding / Rotation rules ---
+    min_hold_tqqq: int,
+    min_hold_def: int,
+    rerank_def_days: int,  # 0 = keep DEF pick from entry date (notebook default); >0 = re-evaluate every K sessions in DEF
+    execution_mode: int,   # 0 = next_open, 1 = next_close
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+    """
+    Fast Numba-compiled 2-state (TQQQ <-> DEF) state machine and exact block/daily portfolio pricing.
+    States: 0 = TQQQ, 2 = DEF (using 0 for TQQQ in asset_names, and def_pick_idx in 2..6 for DEF).
+    Returns:
+      - eq: daily equity curve from start_idx + 1 to n - 1
+      - state_arr: state at each session (1 = TQQQ, 0 = DEF)
+      - asset_arr: asset column index held at each signal close
+      - n_transitions: total number of transitions
+    """
+    n = len(rvol)
+    state_arr = np.zeros(n, dtype=np.int32)   # 1 = TQQQ, 0 = DEF
+    asset_arr = np.zeros(n, dtype=np.int32)   # index into close_mat columns (0 = TQQQ, 2..6 = DEF pick)
+
+    # Initial state at start_idx
+    r0 = rvol[start_idx]
+    v0 = vr[start_idx]
+    s0 = trend_dist[start_idx]
+    c0 = credit_chg[start_idx]
+    d0 = is_donchian_low[start_idx] and (r0 >= donchian_rvol_ge)
+
+    eff_exit_rvol0 = exit_rvol + (bull_rvol_buf if s0 > bull_spy_thr else 0.0)
+    eff_exit_vr0 = exit_vr + (bull_vr_buf if s0 > bull_spy_thr else 0.0)
+
+    exit_fired0 = (
+        (r0 > eff_exit_rvol0)
+        or (v0 > eff_exit_vr0)
+        or (s0 < exit_spy)
+        or (use_credit_exit and (c0 < exit_credit))
+        or (use_donchian_exit and d0)
+    )
+    if exit_fired0:
+        curr_state = 0  # DEF
+        curr_asset = def_pick_idx[start_idx]
+        via_donchian = use_donchian_exit and d0
+    else:
+        curr_state = 1  # TQQQ
+        curr_asset = 0
+        via_donchian = False
+
+    days_in = 0
+    state_arr[start_idx] = curr_state
+    asset_arr[start_idx] = curr_asset
+    n_transitions = 0
+
+    for i in range(start_idx + 1, n):
+        days_in += 1
+        ri = rvol[i]
+        vi = vr[i]
+        si = trend_dist[i]
+        ci = credit_chg[i]
+        di = is_donchian_low[i] and (ri >= donchian_rvol_ge)
+        bi = bounce_pct_actual[i] >= recovery_bounce_pct
+
+        new_state = curr_state
+        if curr_state == 1:  # Currently in TQQQ
+            if days_in >= min_hold_tqqq:
+                eff_exit_rvol = exit_rvol + (bull_rvol_buf if si > bull_spy_thr else 0.0)
+                eff_exit_vr = exit_vr + (bull_vr_buf if si > bull_spy_thr else 0.0)
+                if (
+                    (ri > eff_exit_rvol)
+                    or (vi > eff_exit_vr)
+                    or (si < exit_spy)
+                    or (use_credit_exit and (ci < exit_credit))
+                    or (use_donchian_exit and di)
+                ):
+                    new_state = 0  # Move to DEF
+                    via_donchian = use_donchian_exit and di
+        else:  # Currently in DEF
+            if days_in >= min_hold_def:
+                if entry_logic_mode == 0:
+                    core_ok = (ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)
+                elif entry_logic_mode == 1:
+                    core_ok = ((ri < entry_rvol) or (vi < entry_vr)) and (si > entry_spy)
+                else:
+                    core_ok = ((ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)) or (
+                        bi and (vi < entry_vr * 1.15) and (si > entry_spy - 2.0)
+                    )
+
+                if via_donchian and donchian_rec_mode == 1:
+                    rec_ok = bi or (days_in >= recovery_timeout_days)
+                    ok = core_ok and rec_ok
+                elif via_donchian and donchian_rec_mode == 2:
+                    rec_ok = bi or (days_in >= recovery_timeout_days)
+                    ok = core_ok or (rec_ok and (si > entry_spy) and (ri < entry_rvol * 1.15))
+                else:
+                    ok = core_ok
+
+                if ok:
+                    new_state = 1  # Move to TQQQ
+                    via_donchian = False
+
+        if new_state != curr_state:
+            n_transitions += 1
+            curr_state = new_state
+            days_in = 0
+            if curr_state == 1:
+                curr_asset = 0
+            else:
+                curr_asset = def_pick_idx[i]
+        else:
+            if curr_state == 0 and rerank_def_days > 0 and (days_in % rerank_def_days == 0):
+                curr_asset = def_pick_idx[i]
+
+        state_arr[i] = curr_state
+        asset_arr[i] = curr_asset
+
+    # Exact portfolio pricing (matching notebook's `price_history` in Section 12)
+    loc0 = start_idx + 1
+    m = n - loc0
+    eq = np.empty(m, dtype=np.float64)
+    equity = 1.0
+    for i in range(loc0, n):
+        an = asset_arr[i - 1]
+        ao = asset_arr[i - 2] if i > loc0 else an
+        if execution_mode == 0:  # next_open
+            if i == loc0:
+                r = close_mat[i, an] / open_mat[i, an]
+            else:
+                r = (open_mat[i, ao] / close_mat[i - 1, ao]) * (close_mat[i, an] / open_mat[i, an])
+        else:  # next_close
+            r = 1.0 if i == loc0 else (close_mat[i, ao] / close_mat[i - 1, ao])
+        equity *= r
+        eq[i - loc0] = equity
+
+    return eq, state_arr, asset_arr, n_transitions
+
+
+@njit(cache=True)
+def compute_metrics_numba(eq: np.ndarray, n_transitions: int) -> Tuple[float, float, float, float, float, float]:
+    """Return (total_return_pct, cagr_pct, max_dd_pct, sharpe, sortino, calmar)."""
+    m = len(eq)
+    if m <= 1:
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    total_ret = (eq[-1] / eq[0] - 1.0) * 100.0
+    cagr = ((eq[-1] / eq[0]) ** (252.0 / (m - 1)) - 1.0) * 100.0
+
+    peak = eq[0]
+    max_dd = 0.0
+    rets = np.empty(m - 1, dtype=np.float64)
+    neg_sq_sum = 0.0
+    for i in range(m):
+        if eq[i] > peak:
+            peak = eq[i]
+        dd = (eq[i] / peak - 1.0) * 100.0
+        if dd < max_dd:
+            max_dd = dd
+        if i > 0:
+            r = eq[i] / eq[i - 1] - 1.0
+            rets[i - 1] = r
+            if r < 0.0:
+                neg_sq_sum += r * r
+
+    mean_r = np.mean(rets)
+    std_r = np.std(rets)
+    sharpe = (mean_r / std_r) * math.sqrt(252.0) if std_r > 1e-12 else 0.0
+    downside_std = math.sqrt(neg_sq_sum / (m - 1))
+    sortino = (mean_r / downside_std) * math.sqrt(252.0) if downside_std > 1e-12 else 0.0
+    calmar = cagr / abs(max_dd) if max_dd < -1e-9 else 0.0
+    return total_ret, cagr, max_dd, sharpe, sortino, calmar
+
+
+# ---------------------------------------------------------------------------
+# 5. Baseline 3-State (TQQQ <-> QLD <-> DEF) Replication for Exact Comparison
+# ---------------------------------------------------------------------------
+@njit(cache=True)
+def simulate_3state_baseline_numba(
+    start_idx: int,
+    rvol: np.ndarray,
+    vr: np.ndarray,
+    spy_dist: np.ndarray,
+    credit_chg: np.ndarray,
+    is_donchian_low: np.ndarray,
+    bounce_pct_actual: np.ndarray,
+    def_pick_idx: np.ndarray,
+    close_mat: np.ndarray,
+    open_mat: np.ndarray,
+    multi_step: bool = False,
+    execution_mode: int = 0,
+) -> Tuple[np.ndarray, int]:
+    """Exact Numba replication of the notebook's 3-state A-RVol v3 strategy."""
+    n = len(rvol)
+    asset_arr = np.zeros(n, dtype=np.int32)
+
+    r0, v0, s0, c0 = rvol[start_idx], vr[start_idx], spy_dist[start_idx], credit_chg[start_idx]
+    d0 = is_donchian_low[start_idx] and (r0 >= 20.0)
+    if (r0 < 14.0) and (v0 < 0.90) and (s0 > 3.0):
+        curr_state = 2  # TQQQ
+        curr_asset = 0
+    elif (r0 > 36.0) or (v0 > 1.40) or (s0 < -3.0) or (c0 < -4.0) or d0:
+        curr_state = 0  # DEF
+        curr_asset = def_pick_idx[start_idx]
+    else:
+        curr_state = 1  # QLD
+        curr_asset = 1
+
+    via_donchian = (curr_state == 0) and d0
+    days_in = 0
+    asset_arr[start_idx] = curr_asset
+    n_transitions = 0
+
+    for i in range(start_idx + 1, n):
+        days_in += 1
+        ri, vi, si, ci = rvol[i], vr[i], spy_dist[i], credit_chg[i]
+        di = is_donchian_low[i] and (ri >= 20.0)
+        bi = bounce_pct_actual[i] >= 3.0
+
+        t2q = (ri > 18.0) or (vi > 1.25) or (si < -3.0)
+        q2d = (ri > 36.0) or (vi > 1.40) or (si < -3.0) or (ci < -4.0) or di
+        q2t = (ri < 14.0) and (vi < 0.90) and (si > 3.0)
+        d2q_core = (ri < 25.0) and (vi < 1.10) and (si > -1.5)
+
+        new_state = curr_state
+        new_donch = via_donchian
+        if curr_state == 2:
+            if t2q:
+                new_state = 1
+                if multi_step and q2d:
+                    new_state = 0
+                    new_donch = di
+        elif curr_state == 1:
+            if q2d:
+                new_state = 0
+                new_donch = di
+            elif q2t:
+                new_state = 2
+        else:
+            rec_ok = (bi or (days_in >= 20)) if via_donchian else True
+            if d2q_core and rec_ok:
+                new_state = 1
+                new_donch = False
+                if multi_step and q2t:
+                    new_state = 2
+
+        if new_state != curr_state:
+            n_transitions += 1
+            curr_state = new_state
+            via_donchian = new_donch
+            days_in = 0
+            if curr_state == 2:
+                curr_asset = 0
+            elif curr_state == 1:
+                curr_asset = 1
+            else:
+                curr_asset = def_pick_idx[i]
+
+        asset_arr[i] = curr_asset
+
+    loc0 = start_idx + 1
+    m = n - loc0
+    eq = np.empty(m, dtype=np.float64)
+    equity = 1.0
+    for i in range(loc0, n):
+        an = asset_arr[i - 1]
+        ao = asset_arr[i - 2] if i > loc0 else an
+        if execution_mode == 0:
+            r = (close_mat[i, an] / open_mat[i, an]) if i == loc0 else (open_mat[i, ao] / close_mat[i - 1, ao]) * (close_mat[i, an] / open_mat[i, an])
+        else:
+            r = 1.0 if i == loc0 else (close_mat[i, ao] / close_mat[i - 1, ao])
+        equity *= r
+        eq[i - loc0] = equity
+
+    return eq, n_transitions

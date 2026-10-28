@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Regime Telemetry Workbench — TQQQ ↔ DEF Strategy Comparison</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="workbench-shell">
+    <!-- Top Sticky Telemetry & Period Command Bar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-brand">
+        <svg class="brand-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="1" y="2" width="4" height="12" fill="#10B981" />
+          <rect x="6" y="5" width="4" height="9" fill="#F59E0B" />
+          <rect x="11" y="3" width="4" height="11" fill="#38BDF8" />
+        </svg>
+        <h1 class="brand-title">Regime Switching Strategy Workbench</h1>
+        <span class="meta-chip" id="sampleRangeChip">2019-01-25 → 2026-10-27 · next_open</span>
+      </div>
+
+      <div class="topbar-controls" role="toolbar" aria-label="Timeframe, zoom, and chart scale controls">
+        <div class="control-group" role="group" aria-label="Common time denominations">
+          <button type="button" class="seg-btn" data-denom="1W" title="Last 1 Week (5 trading days) of active window">1W</button>
+          <button type="button" class="seg-btn" data-denom="1M" title="Last 1 Month (21 trading days) of active window">1M</button>
+          <button type="button" class="seg-btn" data-denom="3M" title="Last 3 Months (63 trading days)">3M</button>
+          <button type="button" class="seg-btn" data-denom="6M" title="Last 6 Months (126 trading days)">6M</button>
+          <button type="button" class="seg-btn" data-denom="YTD" title="Year-to-date">YTD</button>
+          <button type="button" class="seg-btn" data-denom="1Y" title="Last 1 Year (252 trading days)">1Y</button>
+          <button type="button" class="seg-btn" data-denom="3Y" title="Last 3 Years">3Y</button>
+          <button type="button" class="seg-btn" data-denom="5Y" title="Last 5 Years">5Y</button>
+          <button type="button" class="seg-btn active" data-denom="MAX" title="Full Sample (2019–2026)">MAX</button>
+        </div>
+
+        <div class="date-range-group" role="group" aria-label="Custom date range and stress regimes">
+          <label class="sr-only" for="regimePresetSelect">Historical Regime Window</label>
+          <select id="regimePresetSelect" class="compact-select" aria-label="Select historical market regime window">
+            <option value="">Regime Presets...</option>
+            <option value="ALL">Full Sample (2019–2026)</option>
+            <option value="COVID">2020 COVID Crash</option>
+            <option value="BEAR22">2022 Rate Bear</option>
+            <option value="POST23">2023–2026 Walk-Forward</option>
+            <option value="Y25_26">2025–2026 Tariff Shock</option>
+          </select>
+          <label class="sr-only" for="customStartDate">Start Date</label>
+          <input type="date" id="customStartDate" class="compact-date" aria-label="Custom start date" />
+          <span class="vs-label">→</span>
+          <label class="sr-only" for="customEndDate">End Date</label>
+          <input type="date" id="customEndDate" class="compact-date" aria-label="Custom end date" />
+        </div>
+
+        <div class="control-group" role="group" aria-label="Zoom controls">
+          <button type="button" class="seg-btn" id="zoomInBtn" title="Zoom in (or drag / scroll wheel on ribbon &amp; chart)">Zoom +</button>
+          <button type="button" class="seg-btn" id="zoomOutBtn" title="Zoom out">Zoom −</button>
+          <button type="button" class="seg-btn" id="zoomResetBtn" title="Reset zoom to full sample (or double-click chart)">Reset</button>
+        </div>
+
+        <div class="control-group" role="group" aria-label="Chart y-axis scale">
+          <button type="button" class="seg-btn active" data-scale="log">Log ($10k)</button>
+          <button type="button" class="seg-btn" data-scale="linear">Linear (x)</button>
+        </div>
+
+        <div class="control-group" role="group" aria-label="Switch marker visibility">
+          <button type="button" class="seg-btn active" id="toggleMarkersBtn" title="Pin state-switch markers onto focus strategy curve">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M6 1L11 6L6 11L1 6L6 1Z" stroke="currentColor" stroke-width="1.3" />
+            </svg>
+            Markers: On
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workbench Grid: Left Parameter Lab Rail + Right Telemetry Canvas -->
+    <div class="workbench-body">
+      <aside class="param-rail" aria-label="2-State TQQQ to DEF Live Parameter Lab">
+        <div class="rail-header">
+          <h2 class="panel-title">2-State Live Parameter Lab</h2>
+          <span class="status-pill" id="labLatencyBadge">Numba JIT</span>
+        </div>
+
+        <div class="rail-presets">
+          <span class="field-label">Load Validated 2-State Profile</span>
+          <div class="preset-grid">
+            <button type="button" class="preset-btn active" data-preset="low_dd">Low-DD Block</button>
+            <button type="button" class="preset-btn" data-preset="max_ret">Max-Return Block</button>
+            <button type="button" class="preset-btn" data-preset="weekly">Weekly DEF Rot</button>
+          </div>
+        </div>
+
+        <form id="paramForm" class="param-form">
+          <fieldset class="param-group">
+            <legend class="group-legend">De-Risk Gate (TQQQ → DEF)</legend>
+            <label class="param-row" for="inp_exit_rvol">
+              <span>Exit RVol-15 (%)</span>
+              <input type="number" id="inp_exit_rvol" name="exit_rvol" value="24.0" min="16" max="50" step="0.5" />
+            </label>
+            <label class="param-row" for="inp_exit_vr">
+              <span>Exit Vol Ratio (VR)</span>
+              <input type="number" id="inp_exit_vr" name="exit_vr" value="1.35" min="1.00" max="2.00" step="0.05" />
+            </label>
+            <label class="param-row" for="inp_exit_spy">
+              <span>SPY vs 200d Floor (%)</span>
+              <input type="number" id="inp_exit_spy" name="exit_spy" value="-2.5" min="-10.0" max="5.0" step="0.5" />
+            </label>
+            <label class="param-row" for="inp_bull_rvol_buf">
+              <span>Strong-Bull RVol Buffer (+%)</span>
+              <input type="number" id="inp_bull_rvol_buf" name="bull_rvol_buf" value="0.0" min="0.0" max="14.0" step="1.0" />
+            </label>
+          </fieldset>
+
+          <fieldset class="param-group">
+            <legend class="group-legend">Re-Entry Gate (DEF → TQQQ)</legend>
+            <label class="param-row" for="inp_entry_rvol">
+              <span>Re-Entry RVol-15 (%)</span>
+              <input type="number" id="inp_entry_rvol" name="entry_rvol" value="22.0" min="12" max="40" step="0.5" />
+            </label>
+            <label class="param-row" for="inp_entry_vr">
+              <span>Re-Entry Vol Ratio (VR)</span>
+              <input type="number" id="inp_entry_vr" name="entry_vr" value="1.30" min="0.80" max="1.60" step="0.05" />
+            </label>
+            <label class="param-row" for="inp_entry_spy">
+              <span>Re-Entry SPY 200d (%)</span>
+              <input type="number" id="inp_entry_spy" name="entry_spy" value="-2.5" min="-8.0" max="5.0" step="0.5" />
+            </label>
+            <label class="param-row" for="inp_entry_mode">
+              <span>Gate Logic</span>
+              <select id="inp_entry_mode" name="entry_logic_mode">
+                <option value="0">Strict AND (RVol &amp; VR &amp; SPY)</option>
+                <option value="1">Vol OR ((RVol | VR) &amp; SPY)</option>
+                <option value="2" selected>Strict OR Fast V-Bounce</option>
+              </select>
+            </label>
+          </fieldset>
+
+          <fieldset class="param-group">
+            <legend class="group-legend">Donchian &amp; Sleeve Cadence</legend>
+            <label class="param-row" for="inp_donch_mode">
+              <span>Donchian Recovery</span>
+              <select id="inp_donch_mode" name="donchian_rec_mode">
+                <option value="2" selected>V-Bounce OR Core Reset</option>
+                <option value="1">Require Bounce + Core</option>
+                <option value="0">Core Gates Only</option>
+              </select>
+            </label>
+            <label class="param-row" for="inp_bounce_pct">
+              <span>5d V-Bounce Trigger (%)</span>
+              <input type="number" id="inp_bounce_pct" name="recovery_bounce_pct" value="4.0" min="1.5" max="6.0" step="0.5" />
+            </label>
+            <label class="param-row" for="inp_rerank_days">
+              <span>DEF Re-Rank Days (0=Block)</span>
+              <input type="number" id="inp_rerank_days" name="rerank_def_days" value="0" min="0" max="20" step="1" />
+            </label>
+            <label class="param-row" for="inp_min_hold_tqqq">
+              <span>Min Hold TQQQ (Days)</span>
+              <input type="number" id="inp_min_hold_tqqq" name="min_hold_tqqq" value="2" min="1" max="10" step="1" />
+            </label>
+            <label class="param-row" for="inp_min_hold_def">
+              <span>Min Hold DEF (Days)</span>
+              <input type="number" id="inp_min_hold_def" name="min_hold_def" value="3" min="1" max="10" step="1" />
+            </label>
+          </fieldset>
+
+          <div class="rail-actions">
+            <button type="submit" class="btn-primary" id="runCustomBtn">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M2.5 1.5L10 6L2.5 10.5V1.5Z" fill="currentColor" />
+              </svg>
+              Simulate Custom 2-State
+            </button>
+            <button type="button" class="btn-secondary" id="clearCustomBtn" hidden>Clear Custom Overlay</button>
+          </div>
+        </form>
+
+        <div class="regime-legend-panel">
+          <h3 class="panel-title">Regime Sleeve Encoding</h3>
+          <ul class="regime-legend-list">
+            <li><span class="swatch swatch-tqqq"></span><strong>TQQQ (3x Risk-On)</strong><span>100% ProShares UltraPro QQQ</span></li>
+            <li><span class="swatch swatch-qld"></span><strong>QLD (2x Buffer)</strong><span>3-State Only · 2x QQQ</span></li>
+            <li><span class="swatch swatch-def"></span><strong>DEF (Defensive Sleeve)</strong><span>Top 90d/30d Mom: TLT, GLD, XLU, XLE or BIL</span></li>
+            <li><span class="swatch swatch-alert"></span><strong>Switch Marker</strong><span>Exact TQQQ ↔ DEF or QLD state change</span></li>
+          </ul>
+        </div>
+      </aside>
+
+      <!-- Main Right Telemetry Workspace -->
+      <main class="telemetry-workspace">
+        <!-- Strategy KPI Comparison Matrix Strip -->
+        <section class="kpi-strip-section" aria-label="Strategy performance comparison matrix">
+          <div class="kpi-table-wrap">
+            <table class="kpi-matrix" id="kpiMatrixTable">
+              <thead>
+                <tr>
+                  <th scope="col">Strategy Profile (Click to Focus Switch Markers)</th>
+                  <th scope="col" class="num">Total Return</th>
+                  <th scope="col" class="num">$10k Final</th>
+                  <th scope="col" class="num">CAGR</th>
+                  <th scope="col" class="num">Max DD</th>
+                  <th scope="col" class="num">Sharpe</th>
+                  <th scope="col" class="num">Calmar</th>
+                  <th scope="col" class="num">Switches</th>
+                  <th scope="col" class="num">Time Allocation (TQQQ / QLD / DEF)</th>
+                  <th scope="col" class="num">2019–22 / 2023–26 CAGR</th>
+                </tr>
+              </thead>
+              <tbody id="kpiMatrixBody">
+                <tr><td colspan="10" class="loading-cell">Loading strategy telemetry...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Synchronized Regime State Ribbons + Equity/Drawdown Canvas -->
+        <section class="chart-stage-section" aria-label="Synchronized regime ribbons and equity drawdown chart">
+          <div class="stage-header">
+            <div class="stage-title-wrap">
+              <h2 class="panel-title">Synchronized Regime State Ribbons &amp; Equity / Drawdown Trajectory</h2>
+              <span class="focus-indicator" id="focusStrategyBadge">Focus Switch Markers: 2-State Low-DD Pure Block</span>
+            </div>
+            <div class="crosshair-readout" id="crosshairReadout">
+              <span class="ro-date" id="roDate">Hover timeline to inspect daily regime &amp; signals</span>
+              <span class="ro-sig" id="roSignals"></span>
+            </div>
+          </div>
+
+          <!-- Live Cursor-Synchronized Strategy Block Table (Above Ribbon & Portfolio Equity Graph) -->
+          <div class="cursor-block-panel" aria-label="Active regime block details at ribbon cursor position">
+            <div class="cursor-block-bar">
+              <h3 class="panel-title">Active Regime Block Telemetry at Ribbon Position</h3>
+              <span class="meta-chip" id="cursorBlockDateChip">Session: Latest · Hover or click ribbon to lock date</span>
+            </div>
+            <div class="cursor-block-table-wrap">
+              <table class="data-table cursor-block-table" id="cursorBlockTable">
+                <thead>
+                  <tr>
+                    <th scope="col">Strategy</th>
+                    <th scope="col">Active Sleeve</th>
+                    <th scope="col">Why Entered (Trigger Rule &amp; Signal State)</th>
+                    <th scope="col">Entered → Exited</th>
+                    <th scope="col" class="num">Days in Block</th>
+                    <th scope="col" class="num">Block Return</th>
+                    <th scope="col" class="num">Block vs TQQQ</th>
+                  </tr>
+                </thead>
+                <tbody id="cursorBlockTableBody">
+                  <tr><td colspan="7" class="loading-cell">Hover over the regime ribbons to inspect active strategy blocks.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Synchronized Multi-Strategy Regime Ribbons -->
+          <div class="ribbon-stack-wrap">
+            <div class="ribbon-labels" id="ribbonLabels"></div>
+            <div class="ribbon-canvas-box" id="ribbonCanvasBox">
+              <canvas id="ribbonCanvas" aria-label="Multi-strategy regime state timeline ribbons"></canvas>
+            </div>
+          </div>
+
+          <!-- Synchronized Equity & Underwater Drawdown Chart -->
+          <div class="main-chart-wrap">
+            <div class="chart-gutter-labels">
+              <div class="gutter-block gutter-eq">
+                <span class="gutter-title">Portfolio Equity ($10k Base)</span>
+                <span class="gutter-sub" id="gutterScaleLabel">Logarithmic Scale · Pinned Switch Markers</span>
+              </div>
+              <div class="gutter-block gutter-dd">
+                <span class="gutter-title">Underwater Drawdown (%)</span>
+                <span class="gutter-sub">Peak-to-Trough · -30.40% Baseline Line</span>
+              </div>
+            </div>
+            <div class="chart-canvas-box" id="chartCanvasBox">
+              <canvas id="mainChartCanvas" aria-label="Equity and drawdown comparison chart with state switch markers"></canvas>
+              <div class="switch-callout" id="switchCallout" hidden></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Lower Split Workspace: Side-by-Side Divergence Inspector + State-Switch & Block Ledger -->
+        <section class="lower-split-section" aria-label="Divergence inspector and transition ledger">
+          <!-- Left Panel: Side-by-Side Regime Divergence Inspector -->
+          <div class="split-panel divergence-panel">
+            <div class="panel-bar">
+              <h2 class="panel-title">Regime Divergence Inspector</h2>
+              <div class="div-selectors">
+                <label class="sr-only" for="divStratA">Primary Strategy</label>
+                <select id="divStratA" class="compact-select" aria-label="Primary strategy for divergence comparison"></select>
+                <span class="vs-label">vs</span>
+                <label class="sr-only" for="divStratB">Reference Strategy</label>
+                <select id="divStratB" class="compact-select" aria-label="Reference strategy for divergence comparison"></select>
+              </div>
+            </div>
+            <div class="div-summary-strip" id="divSummaryStrip"></div>
+            <div class="table-scroll-box">
+              <table class="data-table" id="divergenceTable">
+                <thead>
+                  <tr>
+                    <th scope="col">Divergence Window</th>
+                    <th scope="col" class="num">Days</th>
+                    <th scope="col" id="thHoldA">Strat A Held</th>
+                    <th scope="col" id="thHoldB">Strat B Held</th>
+                    <th scope="col" class="num" id="thRetA">Strat A Ret</th>
+                    <th scope="col" class="num" id="thRetB">Strat B Ret</th>
+                    <th scope="col" class="num">Return Delta</th>
+                  </tr>
+                </thead>
+                <tbody id="divergenceTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Right Panel: State-Switch & Regime Block P&L Ledger -->
+          <div class="split-panel ledger-panel">
+            <div class="panel-bar">
+              <h2 class="panel-title">State-Switch &amp; Regime Block Ledger</h2>
+              <div class="ledger-filters">
+                <label class="sr-only" for="ledgerStratSelect">Ledger Strategy</label>
+                <select id="ledgerStratSelect" class="compact-select" aria-label="Select strategy for state switch ledger"></select>
+                <label class="sr-only" for="ledgerRegimeFilter">Filter by Regime</label>
+                <select id="ledgerRegimeFilter" class="compact-select" aria-label="Filter blocks by regime or transition">
+                  <option value="ALL">All Regime Blocks</option>
+                  <option value="TQQQ">TQQQ (3x Risk-On) Spells</option>
+                  <option value="DEF">DEF (Defensive Sleeve) Spells</option>
+                  <option value="QLD">QLD (2x Buffer) Spells</option>
+                  <option value="DONCH">Donchian Low Triggered</option>
+                </select>
+                <label class="sr-only" for="ledgerSearchInput">Search triggers or tickers</label>
+                <input type="search" id="ledgerSearchInput" class="compact-input" placeholder="Filter ticker / trigger..." aria-label="Search ledger by ticker or trigger reason" />
+              </div>
+            </div>
+            <div class="ledger-summary-strip" id="ledgerSummaryStrip"></div>
+            <div class="table-scroll-box">
+              <table class="data-table" id="ledgerTable">
+                <thead>
+                  <tr>
+                    <th scope="col" class="num">#</th>
+                    <th scope="col">Exec Window</th>
+                    <th scope="col" class="num">Days</th>
+                    <th scope="col">Regime &amp; Sleeve</th>
+                    <th scope="col" class="num">Block Return</th>
+                    <th scope="col" class="num">TQQQ Return</th>
+                    <th scope="col" class="num">Alpha vs TQQQ</th>
+                    <th scope="col">Switch Trigger &amp; Signal Telemetry</th>
+                  </tr>
+                </thead>
+                <tbody id="ledgerTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
