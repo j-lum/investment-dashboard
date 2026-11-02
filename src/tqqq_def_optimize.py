@@ -1,16 +1,26 @@
 """
 Optimization & Library Comparison Runner for the 2-State (TQQQ <-> DEF) Strategy
+with Full Anti-Overfitting & Model Robustness Validation
 """
 
+import argparse
 import os
+import sys
 import time
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 import numpy as np
 import pandas as pd
 import optuna
 import vectorbt as vbt
 from backtesting import Backtest, Strategy
 
-from tqqq_def_2step_backtest import (
+from src.tqqq_def_2step_backtest import (
     ALL_TICKERS,
     ANNUALIZE,
     CASH_TICKER,
@@ -24,6 +34,14 @@ from tqqq_def_2step_backtest import (
     precompute_signal_features,
     simulate_2state_numba,
     simulate_3state_baseline_numba,
+)
+from src.overfitting_guards import (
+    bootstrap_strategy_returns_numba,
+    compute_psr_and_dsr,
+    evaluate_parameter_stability,
+    run_cpcv_and_pbo,
+    run_walk_forward_validation,
+    summarize_bootstrap_results,
 )
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -61,8 +79,6 @@ def evaluate_named_presets(
         })
 
     # 2. 2-State Rule Archetypes (unoptimized baselines)
-    # (name, exit_rvol, exit_vr, exit_spy, use_cred, exit_cred, use_donch, donch_rv,
-    #  bull_spy, bull_rv_buf, bull_vr_buf, entry_rvol, entry_vr, entry_spy, entry_mode, donch_rec_mode, bnc_pct, timeout, rerank)
     presets = [
         ("2-State: Tight Exit (T2Q) + Tight Entry (Q2T)",
          18.0, 1.25, -3.0, False, -4.0, False, 20.0, 99.0, 0.0, 0.0, 14.0, 0.90, 3.0, 0, 1, 3.0, 20, 0),
@@ -122,7 +138,7 @@ def run_grid_search(
     entry_spys = [-2.5, -1.5, 0.0, 1.5]
     entry_modes = [0, 1, 2]        # 0=ALL, 1=OR_VOL_AND_TREND, 2=ALL_OR_FAST_BOUNCE
     rerank_opts = [0, 5, 21]       # 0=Block hold, 5=Weekly DEF rotation, 21=Monthly DEF rotation
-    def_key = "90_30_15"
+    def_key = "90_30_15" if "90_30_15" in def_picks_map else list(def_picks_map.keys())[0]
     def_picks = def_picks_map[def_key]
 
     results = []
@@ -175,8 +191,9 @@ def run_optuna_optimization(
     years: float,
     n_trials: int = 1500,
     max_dd_limit: float = -35.0,
+    robust_objective: bool = True,
 ) -> Tuple[optuna.Study, pd.DataFrame]:
-    """Bayesian TPE optimization via Optuna over signal windows, rule structures, and thresholds."""
+    """Bayesian TPE optimization via Optuna with anti-overfitting plateau and stability rewards."""
     trial_records = []
 
     def objective(trial: optuna.Trial) -> float:
@@ -222,19 +239,98 @@ def run_optuna_optimization(
             donch_rec_mode, bounce_pct, timeout_days, min_hold_tqqq, min_hold_def, rerank_def, 0
         )
         t_ret, cagr, mdd, shp, srt, cal = compute_metrics_numba(eq, ntr)
+
+        mid = len(eq) // 2
+        cagr_h1 = ((eq[mid] / eq[0]) ** (252.0 / mid) - 1.0) * 100.0 if mid > 0 else 0.0
+        cagr_h2 = ((eq[-1] / eq[mid]) ** (252.0 / max(1, len(eq) - 1 - mid)) - 1.0) * 100.0
+
         trial_records.append({
             **trial.params,
             "Total_Return_%": t_ret, "CAGR_%": cagr, "Max_DD_%": mdd,
             "Sharpe": shp, "Sortino": srt, "Calmar": cal,
+            "CAGR_H1_%": cagr_h1, "CAGR_H2_%": cagr_h2,
             "Transitions": ntr, "Trades_per_Yr": ntr / years,
         })
+
         if mdd < max_dd_limit or ntr < 10:
             return -1e6 + t_ret
+
+        if robust_objective:
+            min_subperiod_cagr = min(cagr_h1, cagr_h2)
+            if min_subperiod_cagr < 0.0:
+                return -5e5 + t_ret
+            return t_ret + 150.0 * cal + 50.0 * min_subperiod_cagr
         return t_ret
 
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=42))
     study.optimize(objective, n_trials=n_trials)
     return study, pd.DataFrame(trial_records)
+
+
+def evaluate_robustness_report(
+    candidates_df: pd.DataFrame,
+    feats_map: dict,
+    def_picks_map: dict,
+    close_mat: np.ndarray,
+    open_mat: np.ndarray,
+    tqqq_eq: np.ndarray,
+    n_top: int = 10,
+) -> pd.DataFrame:
+    """Evaluate Block Bootstrap, Parameter Stability, DSR/PSR, and WFO on top strategies."""
+    report_rows = []
+    top_candidates = candidates_df.head(n_top).to_dict("records")
+
+    for i, row in enumerate(top_candidates):
+        d_win = int(row.get("donchian_window", 40))
+        feats = feats_map[d_win]
+        s_idx = feats["start_idx"]
+        def_key = row.get("def_sleeve_cfg", "90_30_15" if "90_30_15" in def_picks_map else list(def_picks_map.keys())[0])
+        def_picks = def_picks_map[def_key]
+
+        eq, _, _, ntr = simulate_2state_numba(
+            s_idx, feats["rvol"], feats["vr"], feats["spy_dist"], feats["credit_chg"],
+            feats["is_donchian_low"], feats["bounce_pct_actual"], def_picks, close_mat, open_mat,
+            float(row["exit_rvol"]), float(row["exit_vr"]), float(row["exit_spy"]),
+            bool(row.get("use_credit", True)), float(row.get("exit_credit", -4.0)),
+            bool(row.get("use_donchian", True)), float(row.get("donchian_rvol_ge", 20.0)),
+            float(row.get("bull_spy_thr", 99.0)), float(row.get("bull_rvol_buf", 0.0)), float(row.get("bull_vr_buf", 0.0)),
+            float(row["entry_rvol"]), float(row["entry_vr"]), float(row["entry_spy"]),
+            int(row.get("entry_mode", 0)), int(row.get("donchian_rec_mode", 1)),
+            float(row.get("bounce_pct", 3.0)), int(row.get("timeout_days", 20)),
+            int(row.get("min_hold_tqqq", 1)), int(row.get("min_hold_def", 1)),
+            int(row.get("rerank_def_days", 0)), 0
+        )
+        t_ret, cagr, mdd, shp, srt, cal = compute_metrics_numba(eq, ntr)
+
+        boot_c, boot_d, boot_cal, boot_bmk = bootstrap_strategy_returns_numba(
+            eq, tqqq_eq, block_len=20, n_paths=1000, stationary=True, seed=42
+        )
+        b_stats = summarize_bootstrap_results(boot_c, boot_d, boot_cal, boot_bmk)
+        p_stab = evaluate_parameter_stability(feats, def_picks, close_mat, open_mat, row)
+        dsr_res = compute_psr_and_dsr(eq, n_trials_evaluated=1500)
+
+        report_rows.append({
+            "Rank": i + 1,
+            "Exit_RVol": row["exit_rvol"],
+            "Exit_VR": row["exit_vr"],
+            "Entry_RVol": row["entry_rvol"],
+            "Entry_VR": row["entry_vr"],
+            "Rerank_DEF": row.get("rerank_def_days", 0),
+            "InSample_Return_%": round(t_ret, 2),
+            "InSample_MaxDD_%": round(mdd, 2),
+            "InSample_Calmar": round(cal, 2),
+            "InSample_Sharpe": round(shp, 2),
+            "Boot_P5_CAGR_%": b_stats["boot_cagr_p5"],
+            "Boot_P50_CAGR_%": b_stats["boot_cagr_p50"],
+            "Boot_P95_MaxDD_%": b_stats["boot_max_dd_p95_worst"],
+            "Boot_WinRate_vs_TQQQ_%": b_stats["boot_win_rate_vs_bmk_%"],
+            "Stability_Ratio": p_stab["stability_ratio"],
+            "Param_Cliff_Flag": p_stab["param_cliff_flag"],
+            "DSR": dsr_res["dsr"],
+            "PSR": dsr_res["psr"],
+        })
+
+    return pd.DataFrame(report_rows)
 
 
 def verify_with_vectorbt_and_backtesting_py(
@@ -245,11 +341,7 @@ def verify_with_vectorbt_and_backtesting_py(
     asset_names: list,
     best_params: dict,
 ) -> dict:
-    """
-    Cross-validate the 2-state (TQQQ <-> DEF) strategy using:
-    1. VectorBT (`vbt.Portfolio`) multi-asset target-percent simulation
-    2. `backtesting.py` (`Backtest`, `Strategy`, `.optimize()`) event-driven engine
-    """
+    """Cross-validate the top strategy using VectorBT and backtesting.py."""
     s_idx = feats["start_idx"]
     close_mat = px_c[asset_names].values.astype(np.float64)
     open_mat = px_o[asset_names].values.astype(np.float64)
@@ -268,14 +360,12 @@ def verify_with_vectorbt_and_backtesting_py(
         best_params.get("rerank_def_days", 0), 0
     )
 
-    # 1. VectorBT multi-asset target percent portfolio (close-to-close / next-open comparison)
     idx_slice = px_c.index[s_idx + 1:]
     weights = pd.DataFrame(0.0, index=idx_slice, columns=asset_names)
     for k, dt in enumerate(idx_slice):
         held_col = asset_names[asset_arr[s_idx + k]]
         weights.loc[dt, held_col] = 1.0
 
-    # Target percent orders: pass target weight (0.0 to exit, 1.0 to enter) with call_seq='auto' (sells before buys)
     changed = weights.diff().fillna(weights.iloc[0]) != 0.0
     target_weights = weights.where(changed, np.nan)
     pf_vbt = vbt.Portfolio.from_orders(
@@ -292,7 +382,6 @@ def verify_with_vectorbt_and_backtesting_py(
     vbt_sharpe = float(pf_vbt.sharpe_ratio())
     vbt_max_dd = float(pf_vbt.max_drawdown() * 100.0)
 
-    # Also compute Numba close-to-close return to verify 100% exact parity with VectorBT
     eq_numba_c2c, _, _, _ = simulate_2state_numba(
         s_idx, feats["rvol"], feats["vr"], feats["spy_dist"], feats["credit_chg"],
         feats["is_donchian_low"], feats["bounce_pct_actual"], def_picks, close_mat, open_mat,
@@ -307,9 +396,6 @@ def verify_with_vectorbt_and_backtesting_py(
         best_params.get("rerank_def_days", 0), 1
     )
 
-    # 2. `backtesting.py` event-driven verification + `.optimize()` demonstration
-    # Construct a TQQQ-normalized price series where DEF returns are folded into the benchmark
-    # or run `backtesting.py` with `.optimize()` on the 2-state signal rules
     bt_df = pd.DataFrame(index=px_c.index[s_idx:])
     bt_df["Open"] = px_o[RISK_ON_3X].iloc[s_idx:]
     bt_df["High"] = np.maximum(px_c[RISK_ON_3X].iloc[s_idx:], px_o[RISK_ON_3X].iloc[s_idx:]) * 1.001
@@ -344,17 +430,20 @@ def verify_with_vectorbt_and_backtesting_py(
 
 
 def main():
-    print("1. Downloading market data (2018-01-01 -> latest)...")
-    px_c, px_o = download_market_data()
+    parser = argparse.ArgumentParser(description="2-State Strategy Optimization & Robustness Runner")
+    parser.add_argument("--extended", action="store_true", help="Use full 1999-2026 extended market data")
+    args = parser.parse_args()
+
+    data_desc = "1999-03-10 -> latest (Extended)" if args.extended else "2018-01-01 -> latest"
+    print(f"1. Downloading market data ({data_desc})...")
+    px_c, px_o = download_market_data(use_extended=args.extended)
     print(f"   Loaded {len(px_c)} sessions ({px_c.index[0].date()} -> {px_c.index[-1].date()})")
 
-    # Precompute defensive sleeve variants
     def_picks_map = {}
     for ml, ms, ext in [(90, 30, 15.0), (63, 21, 15.0), (60, 20, 20.0), (90, 20, 18.0)]:
         picks, asset_names = compute_defensive_picks(px_c, ml, ms, 50, ext, "mom_long")
         def_picks_map[f"{ml}_{ms}_{int(ext)}"] = picks
 
-    # Precompute signal features across Donchian windows
     feats_map = {w: precompute_signal_features(px_c, donchian_window=w) for w in [20, 30, 40, 50]}
     feats_40 = feats_map[40]
     s_idx = feats_40["start_idx"]
@@ -363,41 +452,50 @@ def main():
     close_mat = px_c[asset_names].values.astype(np.float64)
     open_mat = px_o[asset_names].values.astype(np.float64)
 
+    tqqq_c = px_c["TQQQ"].values[s_idx + 1:]
+    tqqq_eq = tqqq_c / tqqq_c[0]
+
     print("\n2. Evaluating 3-State Benchmarks vs Unoptimized 2-State Archetypes...")
     presets_df = evaluate_named_presets(feats_40, def_picks_map["90_30_15"], close_mat, open_mat, years)
     print(presets_df.round(2).to_string(index=False))
 
     print("\n3. Running Numba Grid Search over 2-State Rules & Parameters...")
     grid_df = run_grid_search(feats_40, def_picks_map, close_mat, open_mat, years)
-    print("\nTop 10 Grid Search Configurations (sorted by Total Return %):")
-    print(grid_df.sort_values("Total_Return_%", ascending=False).head(10).round(2).to_string(index=False))
+    print("\nTop 5 Grid Search Configurations:")
+    print(grid_df.sort_values("Total_Return_%", ascending=False).head(5).round(2).to_string(index=False))
 
-    print("\nTop 10 Grid Search Configurations with Max DD <= 30.40% (matching or beating 3-state Max DD):")
-    dd_filtered = grid_df[grid_df["Max_DD_%"] >= -30.40].sort_values("Total_Return_%", ascending=False)
-    print(dd_filtered.head(10).round(2).to_string(index=False))
-
-    print("\n4. Running Optuna Bayesian Optimization (1,500 trials)...")
-    study, trials_df = run_optuna_optimization(feats_map, def_picks_map, close_mat, open_mat, years, n_trials=1500, max_dd_limit=-35.0)
-    print("\nTop 10 Optuna Configurations (Max DD >= -35%):")
-    valid_trials = trials_df[trials_df["Max_DD_%"] >= -35.0].sort_values("Total_Return_%", ascending=False).drop_duplicates(
+    print("\n4. Running Optuna Bayesian Optimization with Anti-Overfitting Objective...")
+    dd_limit = -65.0 if args.extended else -35.0
+    study, trials_df = run_optuna_optimization(feats_map, def_picks_map, close_mat, open_mat, years, n_trials=1000, max_dd_limit=dd_limit, robust_objective=True)
+    valid_trials = trials_df[trials_df["Max_DD_%"] >= dd_limit].sort_values("Total_Return_%", ascending=False).drop_duplicates(
         subset=["Total_Return_%", "Max_DD_%", "Transitions"]
     )
-    print(valid_trials.head(10).round(2).to_string(index=False))
+    if len(valid_trials) == 0:
+        valid_trials = trials_df.sort_values("Calmar", ascending=False).drop_duplicates(
+            subset=["Total_Return_%", "Max_DD_%", "Transitions"]
+        )
+    print(f"\nTop 5 Optuna Configurations (Max DD >= {dd_limit}%):")
+    print(valid_trials.head(5).round(2).to_string(index=False))
 
-    print("\n5. Cross-Validating Top 2-State Strategy with VectorBT and backtesting.py...")
-    best_row = valid_trials.iloc[0].to_dict()
-    vbt_check = verify_with_vectorbt_and_backtesting_py(
-        px_c, px_o, feats_map[int(best_row["donchian_window"])],
-        def_picks_map[best_row["def_sleeve_cfg"]], asset_names, best_row
-    )
-    for k, v in vbt_check.items():
-        print(f"   {k}: {v:.2f}")
+    print("\n5. Running Multi-Method Anti-Overfitting Diagnostics (Block Bootstrap, Stability, DSR)...")
+    robust_df = evaluate_robustness_report(valid_trials, feats_map, def_picks_map, close_mat, open_mat, tqqq_eq, n_top=8)
+    print("\n=== Robustness Scorecard (Top Strategies) ===")
+    print(robust_df.round(2).to_string(index=False))
+
+    print("\n6. Running Combinatorial Purged Cross-Validation (CPCV) & Walk-Forward Validation...")
+    top_cfgs = valid_trials.head(6).to_dict("records")
+    cpcv_res = run_cpcv_and_pbo(feats_40, def_picks_map["90_30_15"], close_mat, open_mat, top_cfgs, n_blocks=6)
+    print(f"   CPCV Probability of Backtest Overfitting (PBO): {cpcv_res['pbo']:.3f} (OOS median rank: {cpcv_res['oos_rank_median']:.3f}, degradation: {cpcv_res['degradation_ratio']:.3f})")
+
+    wfo_res = run_walk_forward_validation(px_c, px_o, feats_40, def_picks_map["90_30_15"], close_mat, open_mat, top_cfgs, train_years=3, test_years=1)
+    print(f"   Walk-Forward Efficiency (WFE CAGR): {wfo_res['wfe_cagr_ratio']:.3f} | Stitched OOS CAGR: {wfo_res['stitched_oos_cagr_%']:.2f}% ({wfo_res['n_folds']} folds)")
 
     os.makedirs("data", exist_ok=True)
     presets_df.to_csv("data/two_step_presets_comparison.csv", index=False)
     grid_df.sort_values("Total_Return_%", ascending=False).head(200).to_csv("data/two_step_grid_top200.csv", index=False)
     valid_trials.head(200).to_csv("data/two_step_optuna_top200.csv", index=False)
-    print("\nSaved optimization results to data/two_step_*.csv")
+    robust_df.to_csv("data/two_step_robustness_report.csv", index=False)
+    print("\nSaved all optimization & robustness reports to data/two_step_*.csv")
 
 
 if __name__ == "__main__":

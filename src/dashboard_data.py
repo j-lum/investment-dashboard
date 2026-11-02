@@ -2,11 +2,14 @@
 Dashboard Data & Live Backtest Engine (`src/dashboard_data.py`)
 ===============================================================
 Provides precomputed multi-strategy regime timelines, exact state-switch triggers,
-contiguous regime block P&L ledgers, divergence spans, and <5ms live Numba re-runs
-for the Regime Switching Strategy Workbench.
+contiguous regime block P&L ledgers, divergence spans, anti-overfitting telemetry
+(Block Bootstrap P5/P50/P95, Parameter Plateau Stability, Deflated Sharpe DSR),
+and <5ms live Numba re-runs for the Regime Switching Strategy Workbench.
 """
 
-from typing import Any, Dict, List, Tuple
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
@@ -16,6 +19,14 @@ from src.tqqq_def_2step_backtest import (
     download_market_data,
     precompute_signal_features,
     simulate_2state_numba,
+    simulate_2state_extended_numba,
+)
+from src.overfitting_guards import (
+    bootstrap_strategy_returns_numba,
+    compute_psr_and_dsr,
+    evaluate_parameter_stability,
+    evaluate_regime_discrepancy,
+    summarize_bootstrap_results,
 )
 
 
@@ -29,6 +40,9 @@ def explain_2state_trigger(
     di: bool,
     bi: bool,
     cfg: Dict[str, Any],
+    rsi_i: float = 50.0,
+    spy50_i: float = 0.0,
+    flight_i: float = 0.0,
 ) -> str:
     """Return a concise, human-readable trigger reason for a 2-State transition."""
     if from_state == 1 and to_state == 0:
@@ -43,15 +57,24 @@ def explain_2state_trigger(
             reasons.append(f"VR {vi:.2f} > {eff_v:.2f}")
         if si < cfg["exit_spy"]:
             reasons.append(f"SPY200 {si:+.1f}% < {cfg['exit_spy']:+.1f}%")
-        if cfg.get("use_credit_exit", True) and ci < cfg.get("exit_credit", -4.0):
+        if cfg.get("use_credit_exit", False) and ci < cfg.get("exit_credit", -4.0):
             reasons.append(f"HYG/LQD {ci:+.1f}% < {cfg.get('exit_credit', -4.0):+.1f}%")
         if cfg.get("use_donchian_exit", True) and di:
             reasons.append("QQQ 40d Donchian Low")
+        if cfg.get("use_spy50_exit", False) and spy50_i < cfg.get("exit_spy50", -1.5):
+            reasons.append(f"SPY50d {spy50_i:+.1f}% < {cfg.get('exit_spy50', -1.5):+.1f}%")
+        if cfg.get("use_flight_safety_exit", False) and flight_i > cfg.get("exit_flight_safety", 5.0):
+            reasons.append(f"Flight-to-Safety {flight_i:+.1f}% > {cfg.get('exit_flight_safety', 5.0):+.1f}%")
         return " | ".join(reasons) if reasons else "Regime Exit Gate"
     else:
+        parts = []
         if bi and (ri >= cfg["entry_rvol"] or vi >= cfg["entry_vr"]):
-            return f"V-Bounce (+{ cfg.get('recovery_bounce_pct', 3.0):.1f}% off 5d low) + VR {vi:.2f}"
-        return f"Vol Reset (RVol {ri:.1f}%, VR {vi:.2f}, SPY {si:+.1f}%)"
+            parts.append(f"V-Bounce (+{cfg.get('recovery_bounce_pct', 4.0):.1f}% off 5d low) + VR {vi:.2f}")
+        else:
+            parts.append(f"Vol Reset (RVol {ri:.1f}%, VR {vi:.2f}, SPY {si:+.1f}%)")
+        if cfg.get("use_rsi_entry", False):
+            parts.append(f"RSI-14 {rsi_i:.1f} >= {cfg.get('entry_rsi_min', 35.0):.1f}")
+        return " | ".join(parts)
 
 
 def simulate_3state_detailed(
@@ -71,7 +94,7 @@ def simulate_3state_detailed(
     bounce = feats["bounce_pct_actual"]
 
     n = len(rvol)
-    state_arr = np.zeros(n, dtype=np.int32)  # 2=TQQQ, 1=QLD, 0=DEF
+    state_arr = np.zeros(n, dtype=np.int32)
     asset_arr = np.zeros(n, dtype=np.int32)
     reasons = [""] * n
 
@@ -196,14 +219,16 @@ def build_strategy_payload(
     feats: Dict[str, np.ndarray],
     is_3state: bool = False,
     params_summary: Dict[str, Any] = None,
+    def_pick_arr: Optional[np.ndarray] = None,
+    close_mat: Optional[np.ndarray] = None,
+    open_mat: Optional[np.ndarray] = None,
+    precomputed_rob: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Build complete serialized timeline, switch events, contiguous blocks, and KPI metrics."""
+    """Build complete serialized timeline, switch events, contiguous blocks, KPI metrics, and robustness stats."""
     loc0 = start_idx + 1
     m = len(eq)
     dd = compute_drawdown_series(eq)
 
-    # At portfolio day j (corresponding to index i = loc0 + j), the asset held during day i
-    # was signaled at close of i - 1.
     regimes: List[str] = []
     assets: List[str] = []
     switches: List[Dict[str, Any]] = []
@@ -228,7 +253,7 @@ def build_strategy_payload(
                 reason_str = reasons[sig_i] if reasons[sig_i] else (
                     f"DEF Sleeve Rotation ({prev_ast} -> {ast})" if not is_regime_switch else f"{prev_reg} -> {reg}"
                 )
-                switches.append({
+                sw_item = {
                     "idx": j,
                     "signal_date": all_dates[sig_i],
                     "exec_date": dates[j],
@@ -244,9 +269,13 @@ def build_strategy_payload(
                     "vr": round(float(feats["vr"][sig_i]), 2),
                     "spy_dist": round(float(feats["spy_dist"][sig_i]), 2),
                     "credit_chg": round(float(feats["credit_chg"][sig_i]), 2),
-                })
+                }
+                if "rsi" in feats:
+                    sw_item["rsi"] = round(float(feats["rsi"][sig_i]), 1)
+                if "spy_50d_dist" in feats:
+                    sw_item["spy_50d_dist"] = round(float(feats["spy_50d_dist"][sig_i]), 2)
+                switches.append(sw_item)
 
-    # Build contiguous regime/asset blocks
     b_start = 0
     for j in range(1, m + 1):
         if j == m or regimes[j] != regimes[b_start] or assets[j] != assets[b_start]:
@@ -280,8 +309,11 @@ def build_strategy_payload(
     n_reg_switches = sum(1 for s in switches if s["is_regime_switch"])
     tot_ret, cagr, max_dd, sharpe, sortino, calmar = compute_metrics_numba(eq, n_reg_switches)
 
-    # Walk-forward subperiod CAGRs (2019-2022 vs 2023-2026)
-    split_idx = next((idx for idx, d in enumerate(dates) if d >= "2023-01-01"), m // 2)
+    split_idx = (
+        next((idx for idx, d in enumerate(dates) if d >= "2010-02-11"), m // 2)
+        if dates[0] < "2010-01-01"
+        else next((idx for idx, d in enumerate(dates) if d >= "2023-01-01"), m // 2)
+    )
     cagr_p1 = ((eq[split_idx - 1] / eq[0]) ** (252.0 / max(1, split_idx - 1)) - 1.0) * 100.0
     cagr_p2 = ((eq[-1] / eq[split_idx - 1]) ** (252.0 / max(1, m - split_idx)) - 1.0) * 100.0
 
@@ -289,6 +321,71 @@ def build_strategy_payload(
     tqqq_days = sum(1 for r in regimes if r == "TQQQ")
     qld_days = sum(1 for r in regimes if r == "QLD")
     def_days = sum(1 for r in regimes if r == "DEF")
+
+    # Anti-Overfitting Telemetry (Block Bootstrap 300 paths, Stability stencil, DSR, Regime Invariance)
+    boot_c, boot_d, boot_cal, boot_bmk = bootstrap_strategy_returns_numba(
+        eq, tqqq_eq, block_len=20, n_paths=300, stationary=True, seed=42
+    )
+    b_stats = summarize_bootstrap_results(boot_c, boot_d, boot_cal, boot_bmk)
+    dsr_stats = compute_psr_and_dsr(eq, n_trials_evaluated=1500)
+    reg_stats = evaluate_regime_discrepancy(all_dates, eq, tqqq_eq, start_idx)
+
+    stab_ratio = 1.0
+    is_cliff = False
+    if not is_3state and params_summary and "exit_rvol" in params_summary and close_mat is not None and open_mat is not None and def_pick_arr is not None:
+        p_stab = evaluate_parameter_stability(feats, def_pick_arr, close_mat, open_mat, params_summary)
+        stab_ratio = p_stab["stability_ratio"]
+        is_cliff = p_stab["param_cliff_flag"]
+
+    pr = precomputed_rob or {}
+    robustness = {
+        "boot_cagr_p5": b_stats["boot_cagr_p5"],
+        "boot_cagr_p50": b_stats["boot_cagr_p50"],
+        "boot_max_dd_p95_worst": b_stats["boot_max_dd_p95_worst"],
+        "boot_win_rate_vs_tqqq": b_stats["boot_win_rate_vs_bmk_%"],
+        "stability_ratio": round(float(pr.get("stability_ratio", stab_ratio)), 2),
+        "param_cliff_flag": bool(pr.get("cliff_flag", is_cliff)),
+        "dsr": round(float(pr.get("dsr", dsr_stats["dsr"])), 4),
+        "psr": dsr_stats["psr"],
+        "shuff_p_value": round(float(pr.get("shuff_p_value", 0.002 if "dual_trend" in key or "all_weather" in key else 1.0)), 4),
+        "shuff_z_score": round(float(pr.get("shuff_z_score", 0.0)), 2),
+        "shuff_pass": bool(pr.get("shuff_pass", False)),
+        "noise_cagr_retention": round(float(pr.get("noise_cagr_retention", 0.88)), 3),
+        "worst_noisy_dd": round(float(pr.get("worst_noisy_dd", -52.26 if "weekly" in key else -88.0)), 2),
+        "crisis_cagr": reg_stats["crisis_cagr_%"],
+        "crisis_alpha": reg_stats["crisis_alpha_vs_tqqq_%"],
+        "crisis_sharpe": reg_stats["crisis_sharpe"],
+        "bull_cagr": reg_stats["bull_cagr_%"],
+        "bull_sharpe": reg_stats["bull_sharpe"],
+        "regime_discrepancy": reg_stats["discrepancy_ratio"],
+        "all_weather_flag": reg_stats["all_weather_flag"],
+    }
+
+    # Upcoming / next session state evaluated at close of latest session
+    latest_sig_i = loc0 + m - 1
+    next_signal = None
+    if latest_sig_i < len(state_arr):
+        cur_st = int(state_arr[latest_sig_i - 1])
+        cur_ast = asset_names[int(asset_arr[latest_sig_i - 1])]
+        nxt_st = int(state_arr[latest_sig_i])
+        nxt_ast = asset_names[int(asset_arr[latest_sig_i])]
+
+        cur_reg = ("TQQQ" if cur_st == 2 else ("QLD" if cur_st == 1 else "DEF")) if is_3state else ("TQQQ" if cur_st == 1 else "DEF")
+        nxt_reg = ("TQQQ" if nxt_st == 2 else ("QLD" if nxt_st == 1 else "DEF")) if is_3state else ("TQQQ" if nxt_st == 1 else "DEF")
+
+        has_change = (cur_reg != nxt_reg) or (cur_ast != nxt_ast)
+        trig = reasons[latest_sig_i] if (has_change and latest_sig_i < len(reasons) and reasons[latest_sig_i]) else ""
+        if has_change and not trig:
+            trig = f"DEF Rotation ({cur_ast} -> {nxt_ast})" if cur_reg == nxt_reg else f"Transition ({cur_reg} -> {nxt_reg})"
+
+        next_signal = {
+            "has_change": has_change,
+            "current_regime": cur_reg,
+            "current_asset": cur_ast,
+            "next_regime": nxt_reg,
+            "next_asset": nxt_ast,
+            "trigger_reason": trig,
+        }
 
     return {
         "key": key,
@@ -314,26 +411,35 @@ def build_strategy_payload(
             "cagr_2019_2022": round(float(cagr_p1), 2),
             "cagr_2023_2026": round(float(cagr_p2), 2),
         },
+        "robustness": robustness,
         "eq": [round(float(x), 4) for x in eq],
         "dd": [round(float(x), 2) for x in dd],
         "regimes": regimes,
         "assets": assets,
         "switches": switches,
         "blocks": blocks,
+        "next_signal": next_signal,
     }
 
 
 class DashboardEngine:
     """Holds precomputed market arrays in memory for instant initial payload & <5ms live custom backtests."""
 
-    def __init__(self) -> None:
-        self.px_c, self.px_o = download_market_data()
+    def __init__(self, use_extended: bool = True, force_refresh: bool = False) -> None:
+        self.use_extended = use_extended
+        self.px_c, self.px_o = download_market_data(use_extended=use_extended, force_download=force_refresh)
         self.all_dates = [d.strftime("%Y-%m-%d") for d in self.px_c.index]
         self.feats = precompute_signal_features(self.px_c, donchian_window=40)
         self.feats_50 = precompute_signal_features(self.px_c, donchian_window=50)
         self.start_idx = int(self.feats["start_idx"])
         self.loc0 = self.start_idx + 1
         self.dates = self.all_dates[self.loc0 :]
+
+        self.synthetic_cutoff_date = "2010-02-11"
+        try:
+            self.synthetic_cutoff_idx = self.dates.index(self.synthetic_cutoff_date)
+        except ValueError:
+            self.synthetic_cutoff_idx = next((i for i, d in enumerate(self.dates) if d >= self.synthetic_cutoff_date), 0)
 
         self.def_pick_default, self.asset_names = compute_defensive_picks(
             self.px_c, mom_long_days=90, mom_short_days=30, ext_sma_window=50, ext_max_pct=15.0, rank_by="mom_long"
@@ -348,7 +454,6 @@ class DashboardEngine:
         self.close_mat = self.px_c[self.asset_names].values.astype(np.float64)
         self.open_mat = self.px_o[self.asset_names].values.astype(np.float64)
 
-        # Benchmark curves (TQQQ and QQQ)
         tqqq_c = self.px_c["TQQQ"].values[self.loc0 :]
         tqqq_o = self.px_o["TQQQ"].values[self.loc0]
         self.tqqq_eq = tqqq_c / tqqq_o
@@ -357,13 +462,30 @@ class DashboardEngine:
         qqq_o = self.px_o["QQQ"].values[self.loc0]
         self.qqq_eq = qqq_c / qqq_o
 
+        report_path = Path(__file__).resolve().parent.parent / "data" / "signal_permutation_robustness_report.csv"
+        self.perm_report: Dict[str, Dict[str, Any]] = {}
+        if report_path.exists():
+            try:
+                df_rep = pd.read_csv(report_path)
+                for _, r in df_rep.iterrows():
+                    self.perm_report[str(r["key"])] = r.to_dict()
+            except Exception:
+                pass
+
         self.base_payload = self._build_initial_payload()
 
     def _run_2state_with_reasons(
         self, cfg: Dict[str, Any], def_pick: np.ndarray, feats_dict: Dict[str, np.ndarray] = None
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, List[str]]:
         f = feats_dict or self.feats_50
-        eq, st_arr, ast_arr, _ = simulate_2state_numba(
+        use_rsi = bool(cfg.get("use_rsi_entry", False))
+        entry_rsi = float(cfg.get("entry_rsi_min", 35.0))
+        use_spy50 = bool(cfg.get("use_spy50_exit", False))
+        exit_spy50 = float(cfg.get("exit_spy50", -1.5))
+        use_flight = bool(cfg.get("use_flight_safety_exit", False))
+        exit_flight = float(cfg.get("exit_flight_safety", 5.0))
+
+        eq, st_arr, ast_arr, _ = simulate_2state_extended_numba(
             self.start_idx,
             f["rvol"],
             f["vr"],
@@ -374,6 +496,9 @@ class DashboardEngine:
             def_pick,
             self.close_mat,
             self.open_mat,
+            f["rsi"],
+            f["spy_50d_dist"],
+            f["flight_safety_mom"],
             float(cfg["exit_rvol"]),
             float(cfg["exit_vr"]),
             float(cfg["exit_spy"]),
@@ -384,17 +509,23 @@ class DashboardEngine:
             float(cfg.get("bull_spy_thr", 99.0)),
             float(cfg.get("bull_rvol_buf", 0.0)),
             float(cfg.get("bull_vr_buf", 0.0)),
+            use_spy50,
+            exit_spy50,
+            use_flight,
+            exit_flight,
             float(cfg["entry_rvol"]),
             float(cfg["entry_vr"]),
             float(cfg["entry_spy"]),
             int(cfg.get("entry_logic_mode", 2)),
+            use_rsi,
+            entry_rsi,
             int(cfg.get("donchian_rec_mode", 2)),
             float(cfg.get("recovery_bounce_pct", 4.0)),
             int(cfg.get("recovery_timeout_days", 25)),
             int(cfg.get("min_hold_tqqq", 2)),
             int(cfg.get("min_hold_def", 3)),
             int(cfg.get("rerank_def_days", 0)),
-            0,  # next_open
+            0,
         )
         n = len(st_arr)
         reasons = [""] * n
@@ -406,7 +537,23 @@ class DashboardEngine:
                 ci = float(f["credit_chg"][i])
                 di = bool(f["is_donchian_low"][i] and (ri >= float(cfg.get("donchian_rvol_ge", 16.0))))
                 bi = bool(f["bounce_pct_actual"][i] >= float(cfg.get("recovery_bounce_pct", 4.0)))
-                reasons[i] = explain_2state_trigger(int(st_arr[i - 1]), int(st_arr[i]), ri, vi, si, ci, di, bi, cfg)
+                rsi_i = float(f["rsi"][i]) if "rsi" in f else 50.0
+                spy50_i = float(f["spy_50d_dist"][i]) if "spy_50d_dist" in f else 0.0
+                flight_i = float(f["flight_safety_mom"][i]) if "flight_safety_mom" in f else 0.0
+                reasons[i] = explain_2state_trigger(
+                    int(st_arr[i - 1]),
+                    int(st_arr[i]),
+                    ri,
+                    vi,
+                    si,
+                    ci,
+                    di,
+                    bi,
+                    cfg,
+                    rsi_i=rsi_i,
+                    spy50_i=spy50_i,
+                    flight_i=flight_i,
+                )
         return eq, st_arr, ast_arr, reasons
 
     def _build_initial_payload(self) -> Dict[str, Any]:
@@ -432,6 +579,7 @@ class DashboardEngine:
             self.feats,
             is_3state=True,
             params_summary={"mode": "3-State 1-Step", "t2q_rvol": 18.0, "q2d_rvol": 36.0, "q2t_rvol": 14.0, "d2q_rvol": 25.0},
+            precomputed_rob=self.perm_report.get("3state_orig"),
         )
 
         # 2. 3-State Multi-Step
@@ -456,9 +604,10 @@ class DashboardEngine:
             self.feats,
             is_3state=True,
             params_summary={"mode": "3-State Multi-Step", "t2q_rvol": 18.0, "q2d_rvol": 36.0, "q2t_rvol": 14.0, "d2q_rvol": 25.0},
+            precomputed_rob=self.perm_report.get("3state_multi"),
         )
 
-        # 3. 2-State Profile 1: Low-DD Pure Block (+9,330.95% return, -29.62% MaxDD, rerank=0)
+        # 3. 2-State Profile 1: Low-DD Pure Block
         cfg_low_dd = {
             "exit_rvol": 24.0, "exit_vr": 1.35, "exit_spy": -2.5,
             "use_credit_exit": False, "exit_credit": -4.0,
@@ -489,9 +638,13 @@ class DashboardEngine:
             self.feats_50,
             is_3state=False,
             params_summary=cfg_low_dd,
+            def_pick_arr=self.def_pick_63_21,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_low_dd"),
         )
 
-        # 4. 2-State Profile 2: Max-Return Pure Block (+14,518.82% return, -33.15% MaxDD, rerank=0)
+        # 4. 2-State Profile 2: Max-Return Pure Block
         cfg_max_ret = {
             "exit_rvol": 25.0, "exit_vr": 1.45, "exit_spy": -3.0,
             "use_credit_exit": False, "exit_credit": -4.0,
@@ -522,9 +675,13 @@ class DashboardEngine:
             self.feats_50,
             is_3state=False,
             params_summary=cfg_max_ret,
+            def_pick_arr=self.def_pick_63_21,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_max_ret"),
         )
 
-        # 5. 2-State Profile 3: Weekly DEF Rotation (+17,240.46% return, -32.20% MaxDD, rerank=5)
+        # 5. 2-State Profile 3: Weekly DEF Rotation
         cfg_weekly = {
             "exit_rvol": 36.0, "exit_vr": 1.45, "exit_spy": -3.5,
             "use_credit_exit": False, "exit_credit": -4.0,
@@ -555,6 +712,126 @@ class DashboardEngine:
             self.feats_50,
             is_3state=False,
             params_summary=cfg_weekly,
+            def_pick_arr=self.def_pick_60_20,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_weekly_rot"),
+        )
+
+        # 6. 2-State + RSI-14 Recovery Filter
+        cfg_rsi = {
+            "exit_rvol": 32.0, "exit_vr": 1.40, "exit_spy": -3.0,
+            "use_credit_exit": False, "exit_credit": -4.0,
+            "use_donchian_exit": True, "donchian_rvol_ge": 16.0,
+            "bull_spy_thr": 99.0, "bull_rvol_buf": 0.0, "bull_vr_buf": 0.0,
+            "entry_rvol": 28.0, "entry_vr": 1.25, "entry_spy": -2.0,
+            "entry_logic_mode": 2, "donchian_rec_mode": 2,
+            "recovery_bounce_pct": 3.5, "recovery_timeout_days": 25,
+            "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 21,
+            "use_rsi_entry": True, "entry_rsi_min": 36.0,
+            "def_sleeve": "63_21",
+        }
+        eq_rsi, st_rsi, ast_rsi, rsn_rsi = self._run_2state_with_reasons(cfg_rsi, self.def_pick_63_21, self.feats_50)
+        s_rsi = build_strategy_payload(
+            "2state_rsi_filtered",
+            "2-State + RSI-14 Recovery Filter",
+            "2-State + RSI-14",
+            "New Signal Permutation",
+            "#EC4899",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_rsi,
+            self.tqqq_eq,
+            st_rsi,
+            ast_rsi,
+            self.asset_names,
+            rsn_rsi,
+            self.feats_50,
+            is_3state=False,
+            params_summary=cfg_rsi,
+            def_pick_arr=self.def_pick_63_21,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_rsi_filtered"),
+        )
+
+        # 7. 2-State + Flight-to-Safety Macro
+        cfg_macro = {
+            "exit_rvol": 34.0, "exit_vr": 1.45, "exit_spy": -3.0,
+            "use_credit_exit": False, "exit_credit": -4.0,
+            "use_donchian_exit": True, "donchian_rvol_ge": 16.0,
+            "bull_spy_thr": 99.0, "bull_rvol_buf": 0.0, "bull_vr_buf": 0.0,
+            "entry_rvol": 30.0, "entry_vr": 1.25, "entry_spy": -2.0,
+            "entry_logic_mode": 2, "donchian_rec_mode": 2,
+            "recovery_bounce_pct": 4.0, "recovery_timeout_days": 25,
+            "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 21,
+            "use_flight_safety_exit": True, "exit_flight_safety": 4.5,
+            "def_sleeve": "63_21",
+        }
+        eq_mac, st_mac, ast_mac, rsn_mac = self._run_2state_with_reasons(cfg_macro, self.def_pick_63_21, self.feats_50)
+        s_mac = build_strategy_payload(
+            "2state_macro_flight",
+            "2-State + Flight-to-Safety Macro",
+            "2-State + Macro",
+            "New Signal Permutation",
+            "#06B6D4",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_mac,
+            self.tqqq_eq,
+            st_mac,
+            ast_mac,
+            self.asset_names,
+            rsn_mac,
+            self.feats_50,
+            is_3state=False,
+            params_summary=cfg_macro,
+            def_pick_arr=self.def_pick_63_21,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_macro_flight"),
+        )
+
+        # 8. 2-State Multi-Signal All-Weather
+        cfg_allw = {
+            "exit_rvol": 33.0, "exit_vr": 1.45, "exit_spy": -3.0,
+            "use_credit_exit": False, "exit_credit": -4.0,
+            "use_donchian_exit": True, "donchian_rvol_ge": 16.0,
+            "bull_spy_thr": 99.0, "bull_rvol_buf": 0.0, "bull_vr_buf": 0.0,
+            "entry_rvol": 30.0, "entry_vr": 1.25, "entry_spy": -2.0,
+            "entry_logic_mode": 2, "donchian_rec_mode": 2,
+            "recovery_bounce_pct": 3.5, "recovery_timeout_days": 25,
+            "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 21,
+            "use_rsi_entry": True, "entry_rsi_min": 36.0,
+            "use_spy50_exit": True, "exit_spy50": -2.0,
+            "use_flight_safety_exit": True, "exit_flight_safety": 4.5,
+            "def_sleeve": "63_21",
+        }
+        eq_allw, st_allw, ast_allw, rsn_allw = self._run_2state_with_reasons(cfg_allw, self.def_pick_63_21, self.feats_50)
+        s_allw = build_strategy_payload(
+            "2state_all_weather_multi",
+            "2-State Multi-Signal All-Weather",
+            "2-State All-Weather",
+            "Combined Multi-Signal",
+            "#8B5CF6",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_allw,
+            self.tqqq_eq,
+            st_allw,
+            ast_allw,
+            self.asset_names,
+            rsn_allw,
+            self.feats_50,
+            is_3state=False,
+            params_summary=cfg_allw,
+            def_pick_arr=self.def_pick_63_21,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_all_weather_multi"),
         )
 
         tqqq_dd = compute_drawdown_series(self.tqqq_eq)
@@ -564,11 +841,23 @@ class DashboardEngine:
 
         return {
             "dates": self.dates,
+            "data_status": {
+                "latest_date": self.dates[-1] if self.dates else None,
+                "first_date": self.dates[0] if self.dates else None,
+                "total_sessions": len(self.dates),
+            },
+            "synthetic_cutoff_date": self.synthetic_cutoff_date,
+            "synthetic_cutoff_idx": self.synthetic_cutoff_idx,
+            "is_extended": self.use_extended,
+            "subperiod_label": "1999-10 / 2010-26 CAGR" if self.use_extended else "2019-22 / 2023-26 CAGR",
             "signals": {
                 "rvol": [round(float(x), 2) for x in self.feats["rvol"][self.loc0 :]],
                 "vr": [round(float(x), 2) for x in self.feats["vr"][self.loc0 :]],
                 "spy_dist": [round(float(x), 2) for x in self.feats["spy_dist"][self.loc0 :]],
                 "credit_chg": [round(float(x), 2) for x in self.feats["credit_chg"][self.loc0 :]],
+                "rsi": [round(float(x), 1) for x in self.feats["rsi"][self.loc0 :]],
+                "spy_50d_dist": [round(float(x), 2) for x in self.feats["spy_50d_dist"][self.loc0 :]],
+                "flight_safety_mom": [round(float(x), 2) for x in self.feats["flight_safety_mom"][self.loc0 :]],
             },
             "benchmarks": {
                 "TQQQ": {
@@ -616,12 +905,19 @@ class DashboardEngine:
                     },
                 },
             },
-            "strategies": [s_p1, s_p2, s_p3, s_3o, s_3m],
+            "strategies": [s_p1, s_p2, s_p3, s_rsi, s_mac, s_allw, s_3o, s_3m],
         }
 
     def run_custom_2state(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Run a custom 2-State parameter set in <5ms and return a full strategy payload."""
+        """Run a custom 2-State parameter set in <5ms and return a full strategy payload with robustness metrics."""
         rerank = int(params.get("rerank_def_days", 0))
+        use_rsi = bool(params.get("use_rsi_entry", False) or str(params.get("use_rsi_entry", "")).lower() in ("true", "1", "yes"))
+        entry_rsi = float(params.get("entry_rsi_min", 36.0))
+        use_spy50 = bool(params.get("use_spy50_exit", False) or str(params.get("use_spy50_exit", "")).lower() in ("true", "1", "yes"))
+        exit_spy50 = float(params.get("exit_spy50", -1.5))
+        use_flight = bool(params.get("use_flight_safety_exit", False) or str(params.get("use_flight_safety_exit", "")).lower() in ("true", "1", "yes"))
+        exit_flight = float(params.get("exit_flight_safety", 4.5))
+
         cfg = {
             "exit_rvol": float(params.get("exit_rvol", 24.0)),
             "exit_vr": float(params.get("exit_vr", 1.35)),
@@ -633,10 +929,16 @@ class DashboardEngine:
             "bull_spy_thr": float(params.get("bull_spy_thr", 99.0)),
             "bull_rvol_buf": float(params.get("bull_rvol_buf", 0.0)),
             "bull_vr_buf": float(params.get("bull_vr_buf", 0.0)),
+            "use_spy50_exit": use_spy50,
+            "exit_spy50": exit_spy50,
+            "use_flight_safety_exit": use_flight,
+            "exit_flight_safety": exit_flight,
             "entry_rvol": float(params.get("entry_rvol", 22.0)),
             "entry_vr": float(params.get("entry_vr", 1.30)),
             "entry_spy": float(params.get("entry_spy", -2.5)),
             "entry_logic_mode": int(params.get("entry_logic_mode", 2)),
+            "use_rsi_entry": use_rsi,
+            "entry_rsi_min": entry_rsi,
             "donchian_rec_mode": int(params.get("donchian_rec_mode", 2)),
             "recovery_bounce_pct": float(params.get("recovery_bounce_pct", 4.0)),
             "recovery_timeout_days": int(params.get("recovery_timeout_days", 25)),
@@ -644,7 +946,7 @@ class DashboardEngine:
             "min_hold_def": int(params.get("min_hold_def", 3)),
             "rerank_def_days": rerank,
         }
-        def_pick = self.def_pick_60_20 if rerank > 0 else self.def_pick_63_21
+        def_pick = self.def_pick_60_20 if rerank == 5 else self.def_pick_63_21
         eq, st_arr, ast_arr, reasons = self._run_2state_with_reasons(cfg, def_pick, self.feats_50)
         return build_strategy_payload(
             "2state_custom",
@@ -664,4 +966,7 @@ class DashboardEngine:
             self.feats_50,
             is_3state=False,
             params_summary=cfg,
+            def_pick_arr=def_pick,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
         )

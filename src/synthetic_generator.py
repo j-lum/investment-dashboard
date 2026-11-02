@@ -120,16 +120,20 @@ def stitch_real_and_synthetic(
     scaling_factor = first_real_price / max(val_at_overlap, 1e-12)
     scaled_synthetic = synthetic_data[syn_col] * scaling_factor
 
-    combined = pd.DataFrame(index=synthetic_data.index)
-    combined["Underlying_Price"] = synthetic_data.get("Underlying_Price", np.nan)
-    combined["Underlying_Return"] = synthetic_data.get("Underlying_Return", np.nan)
-    combined["Simulated_Return"] = synthetic_data.get("Simulated_Return", np.nan)
-    combined["Synthetic_Price"] = scaled_synthetic
-    combined["Price"] = scaled_synthetic.copy()
+    full_idx = synthetic_data.index.union(real_prices.index).sort_values()
+    combined = pd.DataFrame(index=full_idx)
+    if "Underlying_Price" in synthetic_data.columns:
+        combined["Underlying_Price"] = synthetic_data["Underlying_Price"].reindex(full_idx)
+    if "Underlying_Return" in synthetic_data.columns:
+        combined["Underlying_Return"] = synthetic_data["Underlying_Return"].reindex(full_idx)
+    if "Simulated_Return" in synthetic_data.columns:
+        combined["Simulated_Return"] = synthetic_data["Simulated_Return"].reindex(full_idx)
+    combined["Synthetic_Price"] = scaled_synthetic.reindex(full_idx)
+    combined["Price"] = scaled_synthetic.reindex(full_idx)
     combined.loc[real_prices.index, "Price"] = real_prices
 
     if "Synthetic_Open" in synthetic_data.columns:
-        combined["Synthetic_Open"] = synthetic_data["Synthetic_Open"] * scaling_factor
+        combined["Synthetic_Open"] = (synthetic_data["Synthetic_Open"] * scaling_factor).reindex(full_idx)
         combined["Open"] = combined["Synthetic_Open"].copy()
 
     combined["Is_Synthetic"] = True
@@ -225,9 +229,7 @@ def _backstitch_series_with_proxy(
 
     stitched_o = target_open.copy()
     if proxy_open is not None:
-        # Preserve proxy's intraday open/close ratio prior to inception
         oc_ratio = (proxy_open.loc[pre_mask] / proxy_close.loc[pre_mask]).replace([np.inf, -np.inf], 1.0).fillna(1.0)
-        # Clamp extreme bad open ticks in early mutual fund data
         oc_ratio = oc_ratio.clip(lower=0.92, upper=1.08)
         stitched_o.loc[pre_mask] = stitched_c.loc[pre_mask] * oc_ratio
     else:
@@ -238,7 +240,7 @@ def _backstitch_series_with_proxy(
 
 def build_extended_market_data(
     start_date: str = "1999-03-10",
-    end_date: Optional[str] = "2026-10-28",
+    end_date: Optional[str] = None,
     save_csv: bool = True,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Dict[str, float]]]:
     """
@@ -273,19 +275,15 @@ def build_extended_market_data(
     cls = _extract("Close")
     opn = _extract("Open")
 
-    # Anchor trading calendar to valid QQQ and SPY sessions (both active since 1999-03-10)
     base_idx = adj["QQQ"].dropna().index.intersection(adj["SPY"].dropna().index)
     adj, cls, opn = adj.loc[base_idx], cls.loc[base_idx], opn.loc[base_idx]
 
-    # Compute dividend-adjusted Open where real data exists
     opn_clean = opn.where(opn > 0, cls)
     adj_ratio = (adj / cls).replace([np.inf, -np.inf], 1.0).fillna(1.0)
     opn_adj = (opn_clean * adj_ratio).where(opn > 0, adj)
 
-    # 1. Dynamic 13-week Treasury yield (^IRX is in annualized percentage points, e.g. 5.25 -> 0.0525)
     irx_dec = (cls["^IRX"].ffill().bfill().fillna(3.0) / 100.0).clip(lower=0.0)
 
-    # 2. Evaluate accuracy on overlapping real histories (TQQQ: 2010-2026, QLD: 2006-2026)
     tqqq_metrics = evaluate_synthetic_accuracy(
         adj["QQQ"], opn_adj["QQQ"], adj["TQQQ"], opn_adj["TQQQ"],
         irx_dec, leverage=3.0, expense_ratio=0.0095, swap_spread=0.0054,
@@ -295,14 +293,12 @@ def build_extended_market_data(
         irx_dec, leverage=2.0, expense_ratio=0.0095, swap_spread=0.0060,
     )
 
-    # 3. Synthesize & stitch TQQQ (3x) and QLD (2x)
     qqq_df = pd.DataFrame({"close": adj["QQQ"], "open": opn_adj["QQQ"]})
     syn_tqqq = generate_synthetic_levered(
         qqq_df, leverage=3.0, expense_ratio=0.0095, price_col="close", open_col="open",
         risk_free_rate_series=irx_dec, swap_spread=0.0054,
     )
     stitched_tqqq = stitch_real_and_synthetic(syn_tqqq, adj["TQQQ"], syn_col="Synthetic_Price")
-    # Stitch real TQQQ adjusted Open from inception onward
     tqqq_real_idx = adj["TQQQ"].dropna().index
     stitched_tqqq.loc[tqqq_real_idx, "Open"] = opn_adj.loc[tqqq_real_idx, "TQQQ"]
 
@@ -314,7 +310,6 @@ def build_extended_market_data(
     qld_real_idx = adj["QLD"].dropna().index
     stitched_qld.loc[qld_real_idx, "Open"] = opn_adj.loc[qld_real_idx, "QLD"]
 
-    # 4. Assemble full 11-asset matrices
     px_c_out = pd.DataFrame(index=base_idx, columns=core_tickers, dtype=np.float64)
     px_o_out = pd.DataFrame(index=base_idx, columns=core_tickers, dtype=np.float64)
 
@@ -327,7 +322,6 @@ def build_extended_market_data(
     px_c_out["QLD"] = stitched_qld["Price"]
     px_o_out["QLD"] = stitched_qld["Open"]
 
-    # Back-stitch TLT <- VUSTX, LQD <- VWESX, HYG <- VWEHX
     for etf, proxy in [("TLT", "VUSTX"), ("LQD", "VWESX"), ("HYG", "VWEHX")]:
         c_s, o_s = _backstitch_series_with_proxy(
             adj[etf], opn_adj[etf], adj[proxy].ffill().bfill(), None
@@ -335,7 +329,6 @@ def build_extended_market_data(
         px_c_out[etf] = c_s
         px_o_out[etf] = o_s
 
-    # Back-stitch GLD <- GC=F (2000-08-30+) <- NEM (1999-03-10 to 2000-08-30, dampened 0.45x beta to gold spot)
     nem_ret = adj["NEM"].ffill().bfill().pct_change().fillna(0.0) * 0.45
     nem_proxy = 100.0 * (1.0 + nem_ret).cumprod()
     gold_proxy_c, gold_proxy_o = _backstitch_series_with_proxy(
@@ -345,7 +338,6 @@ def build_extended_market_data(
     px_c_out["GLD"] = gld_c
     px_o_out["GLD"] = gld_o
 
-    # Back-stitch BIL <- compounded daily 13-week T-Bill rate (^IRX - 14bps expense ratio)
     bil_daily_ret = ((irx_dec.shift(1).bfill() - 0.0014).clip(lower=0.0)) / TRADING_DAYS
     bil_proxy = 100.0 * (1.0 + bil_daily_ret).cumprod()
     bil_c, bil_o = _backstitch_series_with_proxy(adj["BIL"], opn_adj["BIL"], bil_proxy, bil_proxy)
@@ -356,6 +348,8 @@ def build_extended_market_data(
         data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
         os.makedirs(data_dir, exist_ok=True)
         stitched_tqqq.to_csv(os.path.join(data_dir, "TQQQ_Extended_History.csv"), index_label="Date")
+        px_c_out.to_csv(os.path.join(data_dir, "market_extended_close.csv"), float_format="%.10f", index_label="Date")
+        px_o_out.to_csv(os.path.join(data_dir, "market_extended_open.csv"), float_format="%.10f", index_label="Date")
 
     report = {"TQQQ": tqqq_metrics, "QLD": qld_metrics}
     return px_c_out, px_o_out, report

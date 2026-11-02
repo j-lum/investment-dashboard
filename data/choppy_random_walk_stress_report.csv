@@ -1,0 +1,22 @@
+scenario,strategy,med_cagr_%,p5_cagr_%,p95_cagr_%,med_max_dd_%,worst_tail_dd_%,med_10yr_multiple,profitable_paths_%,survival_rate_%
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),TQQQ Buy & Hold,-68.73,-81.54,-47.39,-100.0,-100.0,0.0,0.0,0.0
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),QQQ Buy & Hold,-21.05,-33.14,-6.39,-93.3,-98.64,0.09,0.7,31.8
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),2-State Weekly Rot (Champion),-17.57,-33.71,0.92,-92.03,-98.87,0.14,5.6,40.6
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),3-State Buffered Bull,-1.61,-17.9,15.81,-71.73,-92.29,0.85,45.2,91.0
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),3-State Weekly DEF Rot,-2.6,-16.85,12.65,-68.83,-90.42,0.77,39.4,94.8
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),3-State RSI-14 Gated,-4.35,-19.24,12.45,-73.53,-92.53,0.64,36.2,88.6
+Scenario A: 'The Lost Decade / Endless Chop' (100% Choppy Regimes Resampled),3-State Conservative Low-DD,-0.84,-14.39,12.04,-62.43,-86.63,0.92,46.0,97.8
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),TQQQ Buy & Hold,-45.15,-66.2,-10.96,-99.93,-100.0,0.0,1.9,0.4
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),QQQ Buy & Hold,-6.76,-20.34,9.5,-77.22,-93.27,0.5,23.0,85.8
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),2-State Weekly Rot (Champion),-5.47,-23.4,17.1,-81.67,-96.21,0.57,35.1,74.3
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),3-State Buffered Bull,8.77,-9.82,32.46,-64.2,-85.78,2.32,75.4,97.8
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),3-State Weekly DEF Rot,5.08,-12.1,23.38,-63.57,-85.53,1.64,67.3,98.4
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),3-State RSI-14 Gated,3.76,-13.58,24.57,-67.6,-88.91,1.45,63.2,96.4
+Scenario B: 'End-of-Bull Exhaustion' (70% Choppy / 30% Bull Bias),3-State Conservative Low-DD,1.37,-13.42,18.49,-61.84,-86.38,1.15,55.1,98.1
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),TQQQ Buy & Hold,-3.88,-32.31,36.73,-93.75,-99.58,0.67,41.9,34.4
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),QQQ Buy & Hold,7.77,-3.58,20.67,-46.74,-69.98,2.11,85.8,100.0
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),2-State Weekly Rot (Champion),33.91,6.8,66.52,-58.1,-79.44,18.54,98.1,99.4
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),3-State Buffered Bull,33.15,11.32,63.19,-52.46,-73.75,17.52,99.7,100.0
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),3-State Weekly DEF Rot,26.25,7.09,50.36,-50.01,-71.38,10.29,98.8,100.0
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),3-State RSI-14 Gated,28.23,7.19,55.68,-53.1,-74.69,12.02,98.5,99.9
+Scenario C: 'Unconstrained 10-Year Random Walk' (All History Resampled),3-State Conservative Low-DD,18.29,0.5,37.86,-49.81,-71.7,5.37,95.6,100.0

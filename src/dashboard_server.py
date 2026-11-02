@@ -2,7 +2,7 @@
 Regime Switching Strategy Workbench — Local Web Server (`src/dashboard_server.py`)
 ===================================================================================
 Serves the interactive low-light strategy comparison & state-switch dashboard and
-provides `/api/data` and `POST /api/backtest` (live <5ms Numba 2-State simulation).
+provides `/api/data` and `POST /api/backtest` (live <50ms Numba 2-State simulation).
 """
 
 import json
@@ -22,6 +22,10 @@ from src.dashboard_data import DashboardEngine
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 ENGINE: DashboardEngine = None
+
+
+class WorkbenchServer(ThreadingHTTPServer):
+    allow_reuse_address = True
 
 
 class WorkbenchRequestHandler(BaseHTTPRequestHandler):
@@ -55,11 +59,33 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_HEAD(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path in ("/", "/index.html"):
+            target = STATIC_DIR / "index.html"
+            if target.exists():
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(target.stat().st_size))
+                self.end_headers()
+                return
+        self.send_response(200)
+        self.end_headers()
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/api/data":
             self._send_json(ENGINE.base_payload)
+            return
+        if path == "/api/status":
+            self._send_json({
+                "ok": True,
+                "latest_date": ENGINE.dates[-1] if ENGINE and ENGINE.dates else None,
+                "first_date": ENGINE.dates[0] if ENGINE and ENGINE.dates else None,
+                "total_sessions": len(ENGINE.dates) if ENGINE and ENGINE.dates else 0,
+            })
             return
         if path == "/" or path == "/index.html":
             self._serve_file(STATIC_DIR / "index.html")
@@ -74,6 +100,7 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
             self.send_error(403, "Forbidden")
 
     def do_POST(self) -> None:
+        global ENGINE
         parsed = urlparse(self.path)
         if parsed.path == "/api/backtest":
             length = int(self.headers.get("Content-Length", "0"))
@@ -85,15 +112,28 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
+        if parsed.path == "/api/refresh":
+            try:
+                print("[Workbench] On-demand data refresh requested via POST /api/refresh...")
+                ENGINE = DashboardEngine(use_extended=True, force_refresh=True)
+                self._send_json({
+                    "ok": True,
+                    "message": f"Data refreshed through {ENGINE.dates[-1]}",
+                    "latest_date": ENGINE.dates[-1],
+                    "total_sessions": len(ENGINE.dates),
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=500)
+            return
         self.send_error(404, "Endpoint not found")
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:
+def run_server(host: str = "127.0.0.1", port: int = 8765, force_refresh: bool = False) -> None:
     global ENGINE
-    print("[Workbench] Precomputing market signals, 2-State & 3-State regime trajectories...")
-    ENGINE = DashboardEngine()
-    server = ThreadingHTTPServer((host, port), WorkbenchRequestHandler)
-    print(f"[Workbench] Ready at http://{host}:{port}")
+    print("[Workbench] Verifying market data freshness on startup...")
+    ENGINE = DashboardEngine(use_extended=True, force_refresh=force_refresh)
+    server = WorkbenchServer((host, port), WorkbenchRequestHandler)
+    print(f"[Workbench] Ready at http://{host}:{port} ({len(ENGINE.dates)} sessions: {ENGINE.dates[0]} -> {ENGINE.dates[-1]})")
     sys.stdout.flush()
     try:
         server.serve_forever()
@@ -104,5 +144,10 @@ def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:
 
 
 if __name__ == "__main__":
-    port_arg = int(os.environ.get("PORT", "8765"))
-    run_server(port=port_arg)
+    import argparse
+    parser = argparse.ArgumentParser(description="Regime Switching Strategy Workbench Server")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")), help="Port to listen on (default: 8765)")
+    parser.add_argument("--host", type=str, default=os.environ.get("HOST", "127.0.0.1"), help="Host interface (default: 127.0.0.1)")
+    parser.add_argument("--force-refresh", action="store_true", help="Force re-download of market data even if cache matches latest session")
+    args = parser.parse_args()
+    run_server(host=args.host, port=args.port, force_refresh=args.force_refresh)

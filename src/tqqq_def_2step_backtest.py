@@ -17,7 +17,8 @@ import math
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -43,11 +44,123 @@ HISTORY_START = "2018-01-01"
 ANNUALIZE = 252
 
 
-def download_market_data(start_date: str = HISTORY_START, end_date: Optional[str] = "2026-10-28") -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Download dividend-adjusted Close and Open prices matching the notebook's integrity guards."""
+def get_latest_market_session(probe_ticker: str = "QQQ") -> Optional[str]:
+    """Fast probe against Yahoo Finance (last 5 days) to check the latest trading session date (YYYY-MM-DD)."""
+    try:
+        probe = yf.download(probe_ticker, period="5d", interval="1d", auto_adjust=False, actions=False, progress=False)
+        if probe is not None and len(probe) > 0:
+            idx = probe.index
+            if getattr(idx, "tz", None) is not None:
+                idx = idx.tz_localize(None)
+            return idx[-1].strftime("%Y-%m-%d")
+    except Exception as exc:
+        print(f"[MarketData] Warning: Yahoo Finance probe failed ({exc})")
+    return None
+
+
+def check_market_data_freshness(use_extended: bool = True) -> Dict[str, Any]:
+    """
+    Check if the locally cached market data is up to date against the latest Yahoo Finance session.
+    Returns status dictionary with 'is_up_to_date', 'cached_last_date', 'latest_market_date', etc.
+    """
+    data_dir = Path(__file__).resolve().parent.parent / "data"
+    close_file = data_dir / ("market_extended_close.csv" if use_extended else "market_standard_close.csv")
+    open_file = data_dir / ("market_extended_open.csv" if use_extended else "market_standard_open.csv")
+
+    cached_last_date = None
+    if close_file.exists() and open_file.exists():
+        try:
+            with open(close_file, "r", encoding="utf-8") as f:
+                lines = [line.strip() for line in f if line.strip()]
+            if len(lines) > 1:
+                cached_last_date = lines[-1].split(",")[0].strip()
+        except Exception:
+            pass
+
+    latest_remote = get_latest_market_session("QQQ")
+    if latest_remote is None:
+        return {
+            "is_up_to_date": cached_last_date is not None,
+            "cached_last_date": cached_last_date,
+            "latest_market_date": None,
+            "probe_ok": False,
+            "reason": f"Probe offline; using cached session {cached_last_date}" if cached_last_date else "No cache and probe failed",
+        }
+
+    if cached_last_date is None:
+        return {
+            "is_up_to_date": False,
+            "cached_last_date": None,
+            "latest_market_date": latest_remote,
+            "probe_ok": True,
+            "reason": f"No local cache found; latest market session is {latest_remote}",
+        }
+
+    is_current = cached_last_date >= latest_remote
+    return {
+        "is_up_to_date": is_current,
+        "cached_last_date": cached_last_date,
+        "latest_market_date": latest_remote,
+        "probe_ok": True,
+        "reason": f"Cache is current through {cached_last_date}" if is_current else f"Cache outdated ({cached_last_date} < {latest_remote})",
+    }
+
+
+def download_market_data(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    use_extended: bool = False,
+    force_download: bool = False,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Download or load cached dividend-adjusted Close and Open prices.
+    Automatically checks market data freshness on startup and fetches the latest data if stale.
+    """
+    if start_date is None:
+        start_date = "1999-03-10" if use_extended else HISTORY_START
+
+    data_dir = Path(__file__).resolve().parent.parent / "data"
+    close_file = data_dir / ("market_extended_close.csv" if use_extended else "market_standard_close.csv")
+    open_file = data_dir / ("market_extended_open.csv" if use_extended else "market_standard_open.csv")
+
+    # If cache exists and force_download is not requested, check freshness
+    if close_file.exists() and open_file.exists() and not force_download:
+        freshness = check_market_data_freshness(use_extended=use_extended)
+        cached_last = freshness["cached_last_date"]
+        use_cache = False
+        if end_date is not None:
+            if cached_last and cached_last >= end_date:
+                use_cache = True
+        elif freshness["is_up_to_date"]:
+            use_cache = True
+
+        if use_cache:
+            try:
+                px_adj = pd.read_csv(close_file, index_col=0, parse_dates=True)
+                px_open_adj = pd.read_csv(open_file, index_col=0, parse_dates=True)
+                if start_date or end_date:
+                    px_adj = px_adj.loc[start_date:end_date]
+                    px_open_adj = px_open_adj.loc[start_date:end_date]
+                print(f"[MarketData] Local data is up to date ({freshness['reason']}). Loaded {len(px_adj)} sessions: {px_adj.index[0].strftime('%Y-%m-%d')} -> {px_adj.index[-1].strftime('%Y-%m-%d')}.")
+                return px_adj, px_open_adj
+            except Exception as exc:
+                print(f"[MarketData] Cache read failed ({exc}), fetching latest data from Yahoo Finance...")
+
+    # Data is missing or outdated -> Pull latest data
+    print(f"[MarketData] Data update required. Pulling latest {'extended' if use_extended else 'standard'} market data from Yahoo Finance...")
+    if use_extended:
+        from src.synthetic_generator import build_extended_market_data
+        px_adj, px_open_adj, _ = build_extended_market_data(start_date=start_date or "1999-03-10", end_date=end_date, save_csv=True)
+        return px_adj, px_open_adj
+
     raw = yf.download(ALL_TICKERS, start=start_date, end=end_date, interval="1d", auto_adjust=False, actions=False, progress=False)
     if raw is None or len(raw) == 0:
-        raise RuntimeError("yfinance returned no data.")
+        if close_file.exists() and open_file.exists():
+            print("[MarketData] Warning: yfinance returned no data. Falling back to existing cached data.")
+            px_adj = pd.read_csv(close_file, index_col=0, parse_dates=True)
+            px_open_adj = pd.read_csv(open_file, index_col=0, parse_dates=True)
+            return (px_adj.loc[start_date:end_date], px_open_adj.loc[start_date:end_date]) if (start_date or end_date) else (px_adj, px_open_adj)
+        raise RuntimeError("yfinance returned no data and no cache is available.")
 
     def _extract(field: str) -> pd.DataFrame:
         out = raw[field].copy() if isinstance(raw.columns, pd.MultiIndex) else raw[[field]].copy()
@@ -67,6 +180,14 @@ def download_market_data(start_date: str = HISTORY_START, end_date: Optional[str
 
     px_open_raw = op_raw.where(op_raw > 0, px_raw)
     px_open_adj = (px_open_raw * (px_adj / px_raw)).where(op_raw > 0, px_adj)
+
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        px_adj.to_csv(close_file, float_format="%.10f", index_label="Date")
+        px_open_adj.to_csv(open_file, float_format="%.10f", index_label="Date")
+    except Exception as e:
+        print(f"[MarketData] Warning: failed to save standard cache ({e})")
+
     return px_adj, px_open_adj
 
 
@@ -152,6 +273,35 @@ def precompute_signal_features(
     qqq_5d_low = q.shift(1).rolling(recovery_low_window).min()
     bounce_pct_actual = ((q / qqq_5d_low - 1.0) * 100.0).values
 
+    # --- New Advanced Signals ---
+    # 1. 14-day Wilder RSI on QQQ
+    delta = q.diff()
+    gain = delta.clip(lower=0.0)
+    loss = -delta.clip(upper=0.0)
+    avg_gain = gain.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
+    rs = avg_gain / (avg_loss + 1e-12)
+    rsi_14 = 100.0 - (100.0 / (1.0 + rs))
+
+    # 2. SPY 50-day SMA Distance & Golden/Death Cross Ratio
+    spy_sma50 = spy.rolling(50).mean()
+    spy_50d_dist = (spy / spy_sma50 - 1.0) * 100.0
+    spy_trend_ratio = (spy_sma50 / spy_sma - 1.0) * 100.0
+
+    # 3. Flight-to-Safety Macro Signal: TLT vs SPY 10-day Ratio Momentum
+    if "TLT" in px_c.columns:
+        tlt_spy = px_c["TLT"] / (spy + 1e-12)
+        flight_safety_mom = (tlt_spy / tlt_spy.shift(10) - 1.0) * 100.0
+    else:
+        flight_safety_mom = pd.Series(0.0, index=px_c.index)
+
+    # 4. Normalized MACD Histogram on QQQ (12, 26, 9)
+    ema12 = q.ewm(span=12, adjust=False).mean()
+    ema26 = q.ewm(span=26, adjust=False).mean()
+    macd_line = ema12 - ema26
+    macd_sig = macd_line.ewm(span=9, adjust=False).mean()
+    macd_hist = ((macd_line - macd_sig) / (q + 1e-12)) * 100.0
+
     valid_mask = (
         rvol.notna()
         & vr.notna()
@@ -159,6 +309,8 @@ def precompute_signal_features(
         & credit_chg.notna()
         & qqq_donchian_low.notna()
         & qqq_5d_low.notna()
+        & rsi_14.notna()
+        & spy_50d_dist.notna()
     ).values
     start_idx = int(np.argmax(valid_mask))
 
@@ -171,6 +323,11 @@ def precompute_signal_features(
         "credit_chg": credit_chg.values.astype(np.float64),
         "is_donchian_low": is_donchian_low.astype(np.bool_),
         "bounce_pct_actual": bounce_pct_actual.astype(np.float64),
+        "rsi": rsi_14.fillna(50.0).values.astype(np.float64),
+        "spy_50d_dist": spy_50d_dist.fillna(0.0).values.astype(np.float64),
+        "spy_trend_ratio": spy_trend_ratio.fillna(0.0).values.astype(np.float64),
+        "flight_safety_mom": flight_safety_mom.fillna(0.0).values.astype(np.float64),
+        "macd_hist": macd_hist.fillna(0.0).values.astype(np.float64),
         "start_idx": start_idx,
     }
 
@@ -353,6 +510,182 @@ def simulate_2state_numba(
 
 
 @njit(cache=True)
+def simulate_2state_extended_numba(
+    start_idx: int,
+    rvol: np.ndarray,
+    vr: np.ndarray,
+    trend_dist: np.ndarray,
+    credit_chg: np.ndarray,
+    is_donchian_low: np.ndarray,
+    bounce_pct_actual: np.ndarray,
+    def_pick_idx: np.ndarray,
+    close_mat: np.ndarray,
+    open_mat: np.ndarray,
+    # --- New signal arrays ---
+    rsi: np.ndarray,
+    spy_50d_dist: np.ndarray,
+    flight_safety_mom: np.ndarray,
+    # --- Exit rules (TQQQ -> DEF) ---
+    exit_rvol: float,
+    exit_vr: float,
+    exit_spy: float,
+    use_credit_exit: bool,
+    exit_credit: float,
+    use_donchian_exit: bool,
+    donchian_rvol_ge: float,
+    bull_spy_thr: float,
+    bull_rvol_buf: float,
+    bull_vr_buf: float,
+    use_spy50_exit: bool,
+    exit_spy50: float,
+    use_flight_safety_exit: bool,
+    exit_flight_safety: float,
+    # --- Entry rules (DEF -> TQQQ) ---
+    entry_rvol: float,
+    entry_vr: float,
+    entry_spy: float,
+    entry_logic_mode: int,
+    use_rsi_entry: bool,
+    entry_rsi_min: float,
+    # --- Donchian recovery rules ---
+    donchian_rec_mode: int,
+    recovery_bounce_pct: float,
+    recovery_timeout_days: int,
+    # --- Holding / Rotation rules ---
+    min_hold_tqqq: int,
+    min_hold_def: int,
+    rerank_def_days: int,
+    execution_mode: int,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+    """
+    Enhanced 2-State (TQQQ <-> DEF) state machine supporting RSI-14 oversold confirmation,
+    SPY 50-day trend gate, and flight-to-safety macro acceleration triggers.
+    """
+    n = len(rvol)
+    state_arr = np.zeros(n, dtype=np.int32)
+    asset_arr = np.zeros(n, dtype=np.int32)
+
+    r0 = rvol[start_idx]
+    v0 = vr[start_idx]
+    s0 = trend_dist[start_idx]
+    c0 = credit_chg[start_idx]
+    d0 = is_donchian_low[start_idx] and (r0 >= donchian_rvol_ge)
+
+    eff_exit_rvol0 = exit_rvol + (bull_rvol_buf if s0 > bull_spy_thr else 0.0)
+    eff_exit_vr0 = exit_vr + (bull_vr_buf if s0 > bull_spy_thr else 0.0)
+
+    exit_fired0 = (
+        (r0 > eff_exit_rvol0)
+        or (v0 > eff_exit_vr0)
+        or (s0 < exit_spy)
+        or (use_credit_exit and (c0 < exit_credit))
+        or (use_donchian_exit and d0)
+        or (use_spy50_exit and (spy_50d_dist[start_idx] < exit_spy50))
+        or (use_flight_safety_exit and (flight_safety_mom[start_idx] > exit_flight_safety))
+    )
+    if exit_fired0:
+        curr_state = 0  # DEF
+        curr_asset = def_pick_idx[start_idx]
+        via_donchian = use_donchian_exit and d0
+    else:
+        curr_state = 1  # TQQQ
+        curr_asset = 0
+        via_donchian = False
+
+    days_in = 0
+    state_arr[start_idx] = curr_state
+    asset_arr[start_idx] = curr_asset
+    n_transitions = 0
+
+    for i in range(start_idx + 1, n):
+        days_in += 1
+        ri = rvol[i]
+        vi = vr[i]
+        si = trend_dist[i]
+        ci = credit_chg[i]
+        di = is_donchian_low[i] and (ri >= donchian_rvol_ge)
+        bi = bounce_pct_actual[i] >= recovery_bounce_pct
+
+        new_state = curr_state
+        if curr_state == 1:  # Currently in TQQQ
+            if days_in >= min_hold_tqqq:
+                eff_exit_rvol = exit_rvol + (bull_rvol_buf if si > bull_spy_thr else 0.0)
+                eff_exit_vr = exit_vr + (bull_vr_buf if si > bull_spy_thr else 0.0)
+                if (
+                    (ri > eff_exit_rvol)
+                    or (vi > eff_exit_vr)
+                    or (si < exit_spy)
+                    or (use_credit_exit and (ci < exit_credit))
+                    or (use_donchian_exit and di)
+                    or (use_spy50_exit and (spy_50d_dist[i] < exit_spy50))
+                    or (use_flight_safety_exit and (flight_safety_mom[i] > exit_flight_safety))
+                ):
+                    new_state = 0  # Move to DEF
+                    via_donchian = use_donchian_exit and di
+        else:  # Currently in DEF
+            if days_in >= min_hold_def:
+                if entry_logic_mode == 0:
+                    core_ok = (ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)
+                elif entry_logic_mode == 1:
+                    core_ok = ((ri < entry_rvol) or (vi < entry_vr)) and (si > entry_spy)
+                else:
+                    core_ok = ((ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)) or (
+                        bi and (vi < entry_vr * 1.15) and (si > entry_spy - 2.0)
+                    )
+
+                # Optional RSI recovery gate: avoid entering while selling momentum is in free-fall
+                rsi_ok = (not use_rsi_entry) or (rsi[i] >= entry_rsi_min)
+
+                if via_donchian and donchian_rec_mode == 1:
+                    rec_ok = bi or (days_in >= recovery_timeout_days)
+                    ok = core_ok and rec_ok and rsi_ok
+                elif via_donchian and donchian_rec_mode == 2:
+                    rec_ok = (bi and (si > entry_spy)) or core_ok
+                    ok = rec_ok and rsi_ok
+                else:
+                    ok = core_ok and rsi_ok
+
+                if ok:
+                    new_state = 1  # Move to TQQQ
+                    via_donchian = False
+
+        if new_state != curr_state:
+            n_transitions += 1
+            curr_state = new_state
+            days_in = 0
+            if curr_state == 1:
+                curr_asset = 0
+            else:
+                curr_asset = def_pick_idx[i]
+        else:
+            if curr_state == 0 and rerank_def_days > 0 and (days_in % rerank_def_days == 0):
+                curr_asset = def_pick_idx[i]
+
+        state_arr[i] = curr_state
+        asset_arr[i] = curr_asset
+
+    # Exact portfolio pricing
+    loc0 = start_idx + 1
+    m = n - loc0
+    eq = np.empty(m, dtype=np.float64)
+    equity = 1.0
+    for i in range(loc0, n):
+        an = asset_arr[i - 1]
+        ao = asset_arr[i - 2] if i > loc0 else an
+        if execution_mode == 0:
+            if i == loc0:
+                r = close_mat[i, an] / open_mat[i, an]
+            else:
+                r = (open_mat[i, ao] / close_mat[i - 1, ao]) * (close_mat[i, an] / open_mat[i, an])
+        else:
+            r = 1.0 if i == loc0 else (close_mat[i, ao] / close_mat[i - 1, ao])
+        equity *= r
+        eq[i - loc0] = equity
+
+    return eq, state_arr, asset_arr, n_transitions
+
+
+@njit(cache=True)
 def compute_metrics_numba(eq: np.ndarray, n_transitions: int) -> Tuple[float, float, float, float, float, float]:
     """Return (total_return_pct, cagr_pct, max_dd_pct, sharpe, sortino, calmar)."""
     m = len(eq)
@@ -384,6 +717,56 @@ def compute_metrics_numba(eq: np.ndarray, n_transitions: int) -> Tuple[float, fl
     sortino = (mean_r / downside_std) * math.sqrt(252.0) if downside_std > 1e-12 else 0.0
     calmar = cagr / abs(max_dd) if max_dd < -1e-9 else 0.0
     return total_ret, cagr, max_dd, sharpe, sortino, calmar
+
+
+@njit(cache=True)
+def compute_metrics_with_moments_numba(
+    eq: np.ndarray, n_transitions: int
+) -> Tuple[float, float, float, float, float, float, float, float]:
+    """Return (total_return_pct, cagr_pct, max_dd_pct, sharpe, sortino, calmar, skewness, kurtosis)."""
+    m = len(eq)
+    if m <= 1:
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0
+    total_ret = (eq[-1] / eq[0] - 1.0) * 100.0
+    cagr = ((eq[-1] / eq[0]) ** (252.0 / (m - 1)) - 1.0) * 100.0
+
+    peak = eq[0]
+    max_dd = 0.0
+    rets = np.empty(m - 1, dtype=np.float64)
+    neg_sq_sum = 0.0
+    for i in range(m):
+        if eq[i] > peak:
+            peak = eq[i]
+        dd = (eq[i] / peak - 1.0) * 100.0
+        if dd < max_dd:
+            max_dd = dd
+        if i > 0:
+            r = eq[i] / eq[i - 1] - 1.0
+            rets[i - 1] = r
+            if r < 0.0:
+                neg_sq_sum += r * r
+
+    mean_r = np.mean(rets)
+    std_r = np.std(rets)
+    sharpe = (mean_r / std_r) * math.sqrt(252.0) if std_r > 1e-12 else 0.0
+    downside_std = math.sqrt(neg_sq_sum / (m - 1))
+    sortino = (mean_r / downside_std) * math.sqrt(252.0) if downside_std > 1e-12 else 0.0
+    calmar = cagr / abs(max_dd) if max_dd < -1e-9 else 0.0
+
+    z_sum3 = 0.0
+    z_sum4 = 0.0
+    if std_r > 1e-12:
+        for i in range(m - 1):
+            zi = (rets[i] - mean_r) / std_r
+            z_sum3 += zi * zi * zi
+            z_sum4 += zi * zi * zi * zi
+        skew = z_sum3 / (m - 1)
+        kurt = z_sum4 / (m - 1)
+    else:
+        skew = 0.0
+        kurt = 3.0
+
+    return total_ret, cagr, max_dd, sharpe, sortino, calmar, skew, kurt
 
 
 # ---------------------------------------------------------------------------

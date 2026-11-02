@@ -1,0 +1,21 @@
+strategy,tax_regime,cgt_tax_rate_%,wht_rate_%,is_lse_ucits,cagr_%,max_dd_%,sharpe,calmar,multiple,final_value_on_1k,desc
+3-State Buffered Bull,Singapore LSE UCITS (QQQ3 + Acc Sleeves),0.0,0.0,True,34.32,-51.86,0.95,0.66,2505.3,2505296.0,0% Tax + UCITS TER Edge + 0% WHT
+3-State Buffered Bull,US Direct - Pure Dividend WHT Drag (0% CGT),0.0,30.0,False,33.79,-51.98,0.94,0.65,2255.1,2255128.0,"0% CGT, 30% US WHT on Non-T-Bills"
+3-State Buffered Bull,US Direct + 15% Tax on Realized Returns,15.0,30.0,False,28.7,-52.47,0.84,0.55,805.7,805662.0,15% Return Tax + 30% US WHT
+3-State Buffered Bull,US Direct + 20% Tax on Realized Returns,20.0,30.0,False,27.0,-52.79,0.81,0.51,566.9,566928.0,20% Return Tax + 30% US WHT
+3-State Buffered Bull,US Direct + 24% Tax on Realized Returns,24.0,30.0,False,25.65,-53.05,0.78,0.48,426.6,426631.0,24% Tax (SG Top Income) + 30% US WHT
+3-State Weekly DEF Rot,Singapore LSE UCITS (QQQ3 + Acc Sleeves),0.0,0.0,True,27.38,-39.09,0.88,0.7,613.7,613663.0,0% Tax + UCITS TER Edge + 0% WHT
+3-State Weekly DEF Rot,US Direct - Pure Dividend WHT Drag (0% CGT),0.0,30.0,False,26.82,-39.28,0.86,0.68,545.4,545358.0,"0% CGT, 30% US WHT on Non-T-Bills"
+3-State Weekly DEF Rot,US Direct + 15% Tax on Realized Returns,15.0,30.0,False,22.58,-39.28,0.76,0.57,221.5,221526.0,15% Return Tax + 30% US WHT
+3-State Weekly DEF Rot,US Direct + 20% Tax on Realized Returns,20.0,30.0,False,21.18,-39.28,0.73,0.54,163.3,163255.0,20% Return Tax + 30% US WHT
+3-State Weekly DEF Rot,US Direct + 24% Tax on Realized Returns,24.0,30.0,False,20.06,-39.28,0.7,0.51,127.7,127651.0,24% Tax (SG Top Income) + 30% US WHT
+2-State Weekly Rot,Singapore LSE UCITS (QQQ3 + Acc Sleeves),0.0,0.0,True,33.84,-78.95,0.89,0.43,2277.3,2277251.0,0% Tax + UCITS TER Edge + 0% WHT
+2-State Weekly Rot,US Direct - Pure Dividend WHT Drag (0% CGT),0.0,30.0,False,33.36,-79.26,0.89,0.42,2070.8,2070843.0,"0% CGT, 30% US WHT on Non-T-Bills"
+2-State Weekly Rot,US Direct + 15% Tax on Realized Returns,15.0,30.0,False,28.46,-79.26,0.8,0.36,766.9,766904.0,15% Return Tax + 30% US WHT
+2-State Weekly Rot,US Direct + 20% Tax on Realized Returns,20.0,30.0,False,26.82,-79.26,0.77,0.34,545.7,545674.0,20% Return Tax + 30% US WHT
+2-State Weekly Rot,US Direct + 24% Tax on Realized Returns,24.0,30.0,False,25.51,-79.26,0.74,0.32,414.1,414150.0,24% Tax (SG Top Income) + 30% US WHT
+TQQQ / QQQ3 Buy & Hold,Singapore LSE UCITS (QQQ3 + Acc Sleeves),0.0,0.0,True,-3.24,-99.97,0.35,-0.03,0.4,359.0,0% Tax + UCITS TER Edge + 0% WHT
+TQQQ / QQQ3 Buy & Hold,US Direct - Pure Dividend WHT Drag (0% CGT),0.0,30.0,False,-3.5,-99.97,0.35,-0.03,0.3,335.0,"0% CGT, 30% US WHT on Non-T-Bills"
+TQQQ / QQQ3 Buy & Hold,US Direct + 15% Tax on Realized Returns,15.0,30.0,False,-3.5,-99.97,0.35,-0.03,0.3,335.0,15% Return Tax + 30% US WHT
+TQQQ / QQQ3 Buy & Hold,US Direct + 20% Tax on Realized Returns,20.0,30.0,False,-3.5,-99.97,0.35,-0.03,0.3,335.0,20% Return Tax + 30% US WHT
+TQQQ / QQQ3 Buy & Hold,US Direct + 24% Tax on Realized Returns,24.0,30.0,False,-3.5,-99.97,0.35,-0.03,0.3,335.0,24% Tax (SG Top Income) + 30% US WHT
