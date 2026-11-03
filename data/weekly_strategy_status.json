@@ -1,0 +1,56 @@
+{
+  "timestamp": "2026-11-03T03:37:27.348553Z",
+  "latest_market_date": "2026-11-02",
+  "strategy_key": "2state_weekly_rot",
+  "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
+  "has_change": false,
+  "action": "MAINTAIN HOLDING: 100% XLE (DEF)",
+  "instruction": "No action required. Keep existing 100% position in XLE.",
+  "current_state": {
+    "regime": "DEF",
+    "asset": "XLE"
+  },
+  "next_state": {
+    "regime": "DEF",
+    "asset": "XLE",
+    "trigger_reason": ""
+  },
+  "active_block": {
+    "block_id": 261,
+    "start_date": "2026-11-02",
+    "days_active": 1,
+    "return_pct": -0.37,
+    "tqqq_return_pct": -4.11,
+    "alpha_vs_tqqq_pct": 3.74,
+    "trigger_reason": "QQQ 40d Donchian Low"
+  },
+  "actual_era_stats": {
+    "all_blocks": {
+      "count": 155,
+      "wins": 85,
+      "losses": 70,
+      "win_rate": 54.8,
+      "avg_win": 14.47,
+      "avg_loss": -3.41,
+      "payoff": 4.24
+    },
+    "tqqq_blocks": {
+      "count": 45,
+      "wins": 30,
+      "losses": 15,
+      "win_rate": 66.7,
+      "avg_win": 34.84,
+      "avg_loss": -6.83,
+      "payoff": 5.1
+    },
+    "def_blocks": {
+      "count": 110,
+      "wins": 55,
+      "losses": 55,
+      "win_rate": 50.0,
+      "avg_win": 3.35,
+      "avg_loss": -2.48,
+      "payoff": 1.35
+    }
+  }
+}
