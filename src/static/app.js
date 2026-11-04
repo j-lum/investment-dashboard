@@ -37,34 +37,34 @@
     low_dd: {
       exit_rvol: 24.0, exit_vr: 1.35, exit_spy: -2.5, bull_rvol_buf: 0.0, exit_credit: -4.0,
       entry_rvol: 22.0, entry_vr: 1.30, entry_spy: -2.5, entry_logic_mode: 2,
-      donchian_rec_mode: 2, recovery_bounce_pct: 4.0, rerank_def_days: 0, min_hold_tqqq: 2, min_hold_def: 3,
+      donchian_rec_mode: 2, recovery_bounce_pct: 4.0, recovery_timeout_days: 25, rerank_def_days: 0, min_hold_tqqq: 2, min_hold_def: 3,
     },
     max_ret: {
       exit_rvol: 25.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
       entry_rvol: 22.0, entry_vr: 1.30, entry_spy: -3.0, entry_logic_mode: 2,
-      donchian_rec_mode: 2, recovery_bounce_pct: 4.0, rerank_def_days: 0, min_hold_tqqq: 2, min_hold_def: 3,
+      donchian_rec_mode: 2, recovery_bounce_pct: 4.0, recovery_timeout_days: 25, rerank_def_days: 0, min_hold_tqqq: 2, min_hold_def: 3,
     },
     weekly: {
       exit_rvol: 36.0, exit_vr: 1.45, exit_spy: -3.5, bull_rvol_buf: 0.0, exit_credit: -4.0,
       entry_rvol: 24.0, entry_vr: 1.25, entry_spy: -1.0, entry_logic_mode: 0,
-      donchian_rec_mode: 2, recovery_bounce_pct: 3.0, rerank_def_days: 5, min_hold_tqqq: 1, min_hold_def: 4,
+      donchian_rec_mode: 2, recovery_bounce_pct: 3.0, recovery_timeout_days: 25, rerank_def_days: 5, min_hold_tqqq: 1, min_hold_def: 4,
     },
     rsi: {
       exit_rvol: 32.0, exit_vr: 1.40, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
       entry_rvol: 28.0, entry_vr: 1.25, entry_spy: -2.0, entry_logic_mode: 2,
-      donchian_rec_mode: 2, recovery_bounce_pct: 3.5, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
+      donchian_rec_mode: 2, recovery_bounce_pct: 3.5, recovery_timeout_days: 25, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
       use_rsi_entry: true, entry_rsi_min: 36.0, use_spy50_exit: false, exit_spy50: -1.5, use_flight_safety_exit: false, exit_flight_safety: 4.5,
     },
     macro: {
       exit_rvol: 34.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
       entry_rvol: 30.0, entry_vr: 1.25, entry_spy: -2.0, entry_logic_mode: 2,
-      donchian_rec_mode: 2, recovery_bounce_pct: 4.0, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
+      donchian_rec_mode: 2, recovery_bounce_pct: 4.0, recovery_timeout_days: 25, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
       use_rsi_entry: false, entry_rsi_min: 35.0, use_spy50_exit: false, exit_spy50: -1.5, use_flight_safety_exit: true, exit_flight_safety: 4.5,
     },
     all_weather: {
       exit_rvol: 33.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
       entry_rvol: 30.0, entry_vr: 1.25, entry_spy: -2.0, entry_logic_mode: 2,
-      donchian_rec_mode: 2, recovery_bounce_pct: 3.5, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
+      donchian_rec_mode: 2, recovery_bounce_pct: 3.5, recovery_timeout_days: 25, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
       use_rsi_entry: true, entry_rsi_min: 36.0, use_spy50_exit: true, exit_spy50: -2.0, use_flight_safety_exit: true, exit_flight_safety: 4.5,
     },
   };

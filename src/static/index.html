@@ -184,6 +184,10 @@
               <span>5d V-Bounce Trigger (%)</span>
               <input type="number" id="inp_bounce_pct" name="recovery_bounce_pct" value="4.0" min="1.5" max="6.0" step="0.5" />
             </label>
+            <label class="param-row" for="inp_recovery_timeout">
+              <span>Donchian Timeout (Days)</span>
+              <input type="number" id="inp_recovery_timeout" name="recovery_timeout_days" value="25" min="5" max="60" step="5" title="Maximum trading days in DEF before Donchian re-entry restriction decays" />
+            </label>
             <label class="param-row" for="inp_rerank_days">
               <span>DEF Re-Rank Days (0=Block)</span>
               <input type="number" id="inp_rerank_days" name="rerank_def_days" value="0" min="0" max="20" step="1" />
@@ -514,7 +518,7 @@
                     <th scope="col">De-Risk Exit Trigger (to Risk-Off)</th>
                     <th scope="col">Re-Entry Trigger (to Risk-On)</th>
                     <th scope="col">Defensive Sleeve &amp; Cadence</th>
-                    <th scope="col">Holding Safeguards</th>
+                    <th scope="col" title="Minimum holding periods to eliminate whipsaws and maximum timeout for Donchian recovery decay">Holding Safeguards &amp; Timeouts</th>
                     <th scope="col" class="num">Max DD</th>
                     <th scope="col" class="num">CAGR ($10k Final)</th>
                     <th scope="col" class="num">Calmar / Sharpe</th>
@@ -560,7 +564,8 @@
                     <td>
                       Min Hold TQQQ: <code>2d</code><br>
                       Min Hold DEF: <code>3d</code><br>
-                      <span class="cell-sub">Prevents churn whipsaws</span>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Prevents churn &amp; lockouts</span>
                     </td>
                     <td class="num pos-val"><strong>-29.62%</strong><br><span class="cell-sub">Lowest MaxDD</span></td>
                     <td class="num"><strong>80.01%</strong><br><span class="cell-sub">$942.6k (94.3x)</span></td>
@@ -606,7 +611,8 @@
                     <td>
                       Min Hold TQQQ: <code>2d</code><br>
                       Min Hold DEF: <code>3d</code><br>
-                      <span class="cell-sub">Prevents churn whipsaws</span>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Prevents churn &amp; lockouts</span>
                     </td>
                     <td class="num"><strong>-33.15%</strong><br><span class="cell-sub">Moderate DD</span></td>
                     <td class="num pos-val"><strong>90.51%</strong><br><span class="cell-sub">$1.46M (146.2x)</span></td>
@@ -652,7 +658,8 @@
                     <td>
                       Min Hold TQQQ: <code>1d</code><br>
                       Min Hold DEF: <code>4d</code><br>
-                      <span class="cell-sub">Weekly re-rank cadence</span>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Weekly re-rank + anti-whipsaw</span>
                     </td>
                     <td class="num"><strong>-32.20%</strong><br><span class="cell-sub">Controlled DD</span></td>
                     <td class="num pos-val"><strong>94.76%</strong><br><span class="cell-sub">$1.75M (175.4x)</span></td>
@@ -698,7 +705,8 @@
                     <td>
                       Min Hold TQQQ: <code>1d</code><br>
                       Min Hold DEF: <code>3d</code><br>
-                      <span class="cell-sub">Knife-catch protection</span>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Knife-catch &amp; lockout protection</span>
                     </td>
                     <td class="num"><strong>-79.37%</strong><br><span class="cell-sub">27.6y Tail DD</span></td>
                     <td class="num pos-val"><strong>31.89%</strong><br><span class="cell-sub">1,545x Multiple</span></td>
@@ -743,6 +751,7 @@
                     <td>
                       Min Hold TQQQ: <code>1d</code><br>
                       Min Hold DEF: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
                       <span class="cell-sub">Cross-market de-risk</span>
                     </td>
                     <td class="num"><strong>-80.26%</strong><br><span class="cell-sub">27.6y Tail DD</span></td>
@@ -788,6 +797,7 @@
                     <td>
                       Min Hold TQQQ: <code>1d</code><br>
                       Min Hold DEF: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
                       <span class="cell-sub">Multi-layer defense</span>
                     </td>
                     <td class="num pos-val"><strong>-77.56%</strong><br><span class="cell-sub">Lowest Perm DD</span></td>
@@ -827,8 +837,9 @@
                       <strong>Frozen during DEF:</strong> <code>rerank = 0d</code>
                     </td>
                     <td>
-                      <strong>Sequential pipeline only:</strong><br>
-                      Direct leaps between TQQQ and DEF are strictly forbidden.
+                      <strong>Sequential pipeline:</strong><br>
+                      Donchian Timeout: <code>20d</code><br>
+                      <span class="cell-sub">Direct leaps forbidden</span>
                     </td>
                     <td class="num def-val"><strong>-30.40%</strong><br><span class="cell-sub">Baseline DD</span></td>
                     <td class="num"><strong>51.77%</strong><br><span class="cell-sub">$254.3k (25.4x)</span></td>
@@ -867,8 +878,10 @@
                       <strong>Frozen during DEF:</strong> <code>rerank = 0d</code>
                     </td>
                     <td>
-                      <strong>Emergency bypass override:</strong><br>
-                      Enables instantaneous 1-day liquidation into defense during flash crashes.
+                      <strong>Emergency Direct Leaps:</strong><br>
+                      Donchian Timeout: <code>20d</code><br>
+                      <span class="cell-sub">Direct 3x &rarr; Cash in crash</span>
+                    </td>
                     </td>
                     <td class="num def-val"><strong>-30.40%</strong><br><span class="cell-sub">Baseline DD</span></td>
                     <td class="num"><strong>51.56%</strong><br><span class="cell-sub">$251.7k (25.2x)</span></td>
@@ -959,6 +972,24 @@
                 <div class="ind-head"><code>5d V-Bounce (%)</code> · Recovery Rebound</div>
                 <div class="ind-body">Percentage rebound from the lowest closing price over the previous 5 trading days: <code>((P_t / min_5d(P)) - 1) &times; 100</code>. Used in Gate Logic Mode 2 to re-enter risk-on at market troughs.</div>
               </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>Min Hold (Days)</code> · Whipsaw Cooldown</div>
+                <div class="ind-body">Minimum holding duration enforced upon state entry: <code>min_hold_tqqq = 1–2d</code> and <code>min_hold_def = 3–4d</code>. Suppresses day-to-day whipsaws and prevents buying into false 24-hour dead-cat bounces during waterfalls.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>Recovery Timeout (Days)</code> · Donchian Decay</div>
+                <div class="ind-body">Enforces a 20–25 trading day timeout (<code>recovery_timeout_days = 25d</code>) following a Donchian breakdown exit. If a rapid <code>+3%–4%</code> V-bounce does not occur, the Donchian penalty decays after 25 days, allowing normal Vol Reset rules to restore equity exposure.</div>
+              </div>
+            </div>
+
+            <!-- Temporal Safeguards Callout Box -->
+            <div class="explainer-banner" style="margin-top:20px; background:var(--bg-subtle); border-left:3px solid #F59E0B;">
+              <div class="banner-title" style="color:#F59E0B;">Temporal Safeguards: Cooldown Periods &amp; Recovery Timeouts</div>
+              <p class="banner-body">
+                While spatial indicators (<code>RVol</code>, <code>VR</code>, <code>SPY Distance</code>, <code>Donchian Low</code>) measure <em>instantaneous volatility and price geometry</em>, two critical <strong>temporal safeguards</strong> protect against behavioral execution traps:<br><br>
+                <strong>1. Minimum Holding Period (Cooldown Filter):</strong> Upon entering DEF, the portfolio is structurally locked in defense for at least <code>min_hold_def</code> days (typically 3 to 4 trading days, matching the weekly cadence). Even if volatility indicators flash a green "entry" on Day 2, re-entry is suppressed. This eliminates expensive transaction friction and prevents buying directly into the second leg of a cascading crash.<br><br>
+                <strong>2. Donchian Recovery Timeout (Anti-Paralysis Decay):</strong> Exiting on a 40d/50d Donchian Low indicates severe momentum breakdown. Re-entry requires either a confirmed <code>5d V-Bounce &ge; +3.0%–4.0%</code> OR an elapsed duration of <code>&ge; 25 trading days</code> (approx. 5 calendar weeks). This ensures that if the market experiences a prolonged, grinding "U-shaped" or sideways bottom without a sharp V-bounce, the strategy does not remain permanently paralyzed in defensive assets.
+              </p>
             </div>
 
             <!-- 2-State Gate Transition Matrix -->
@@ -1000,7 +1031,8 @@
                       </ul>
                     </td>
                     <td>
-                      <strong>Min Hold DEF:</strong> Strategy must hold defensive sleeve for at least 3–4 days before re-entry can trigger, suppressing expensive whipsaw churn.
+                      <strong>Min Hold DEF:</strong> Strategy must hold defensive sleeve for at least 3–4 days before re-entry can trigger, suppressing expensive whipsaw churn.<br>
+                      <strong>Donchian Recovery Timeout:</strong> When exited via Donchian breakdown, the fast V-bounce requirement decays after 25 trading days, after which standard Vol Reset rules govern re-entry.
                     </td>
                   </tr>
                 </tbody>
