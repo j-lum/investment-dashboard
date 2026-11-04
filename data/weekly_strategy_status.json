@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-11-03T03:37:27.348553Z",
-  "latest_market_date": "2026-11-02",
+  "timestamp": "2026-11-04T02:44:28.271966+00:00",
+  "latest_market_date": "2026-11-03",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
   "has_change": false,
@@ -18,10 +18,10 @@
   "active_block": {
     "block_id": 261,
     "start_date": "2026-11-02",
-    "days_active": 1,
-    "return_pct": -0.37,
-    "tqqq_return_pct": -4.11,
-    "alpha_vs_tqqq_pct": 3.74,
+    "days_active": 2,
+    "return_pct": -1.22,
+    "tqqq_return_pct": -2.35,
+    "alpha_vs_tqqq_pct": 1.14,
     "trigger_reason": "QQQ 40d Donchian Low"
   },
   "actual_era_stats": {
@@ -31,8 +31,8 @@
       "losses": 70,
       "win_rate": 54.8,
       "avg_win": 14.47,
-      "avg_loss": -3.41,
-      "payoff": 4.24
+      "avg_loss": -3.42,
+      "payoff": 4.23
     },
     "tqqq_blocks": {
       "count": 45,
@@ -49,7 +49,7 @@
       "losses": 55,
       "win_rate": 50.0,
       "avg_win": 3.35,
-      "avg_loss": -2.48,
+      "avg_loss": -2.49,
       "payoff": 1.35
     }
   }

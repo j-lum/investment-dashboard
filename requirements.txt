@@ -1,4 +1,7 @@
-pandas
 numpy
-defeatbeta-api
+pandas
+scipy
+numba
+yfinance
 matplotlib
+defeatbeta-api
