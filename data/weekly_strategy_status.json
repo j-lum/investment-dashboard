@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-11-13T01:48:43.249346+00:00",
-  "latest_market_date": "2026-11-11",
+  "timestamp": "2026-11-13T02:48:47.109076+00:00",
+  "latest_market_date": "2026-11-12",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
   "has_change": false,
@@ -18,10 +18,10 @@
   "active_block": {
     "block_id": 264,
     "start_date": "2026-11-11",
-    "days_active": 1,
-    "return_pct": 5.74,
-    "tqqq_return_pct": 6.86,
-    "alpha_vs_tqqq_pct": -1.12,
+    "days_active": 2,
+    "return_pct": 4.17,
+    "tqqq_return_pct": 5.87,
+    "alpha_vs_tqqq_pct": -1.7,
     "trigger_reason": "RVol 39.7% > 36.0% | VR 2.03 > 1.45"
   },
   "actual_era_stats": {
@@ -30,9 +30,9 @@
       "wins": 87,
       "losses": 71,
       "win_rate": 55.1,
-      "avg_win": 14.2,
+      "avg_win": 14.18,
       "avg_loss": -3.49,
-      "payoff": 4.07
+      "payoff": 4.06
     },
     "tqqq_blocks": {
       "count": 46,
@@ -48,9 +48,9 @@
       "wins": 56,
       "losses": 56,
       "win_rate": 50.0,
-      "avg_win": 3.4,
+      "avg_win": 3.37,
       "avg_loss": -2.6,
-      "payoff": 1.31
+      "payoff": 1.3
     }
   }
 }

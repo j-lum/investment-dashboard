@@ -215,12 +215,15 @@ if __name__ == "__main__":
     parser.add_argument("--json", action="store_true", help="Output pure JSON")
     parser.add_argument("--save-status", action="store_true", default=True, help="Save status to data/weekly_strategy_status.json")
     parser.add_argument("--webhook", type=str, default=os.getenv("STRATEGY_WEBHOOK_URL"), help="Discord/Slack/Telegram webhook URL")
+    parser.add_argument("--exit-code-on-change", action="store_true", help="Exit with code 2 when an action/rotation is required")
     args = parser.parse_args()
 
-    exit_code = run_sentinel(
+    status_code = run_sentinel(
         force_refresh=args.force_refresh,
         json_only=args.json,
         save_status=args.save_status,
         webhook_url=args.webhook,
     )
+    # Default clean exit (0) for automated cron/task environments unless explicit exit-code flag is set
+    exit_code = status_code if args.exit_code_on_change else 0
     sys.exit(exit_code)

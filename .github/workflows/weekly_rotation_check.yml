@@ -32,16 +32,17 @@ jobs:
         env:
           STRATEGY_WEBHOOK_URL: ${{ secrets.STRATEGY_WEBHOOK_URL }}
         run: |
-          python src/check_weekly_signal.py --save-status
+          python src/check_weekly_signal.py --save-status || [ $? -eq 2 ]
 
       - name: Commit updated strategy status and cache
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add data/weekly_strategy_status.json data/market_extended_close.csv data/market_extended_open.csv || true
+          git add data/weekly_strategy_status.json data/market_extended_close.csv data/market_extended_open.csv data/TQQQ_Extended_History.csv || true
           if git diff --staged --quiet; then
             echo "No changes to commit."
           else
             git commit -m "chore(sentinel): update 2-state weekly strategy status [skip ci]"
+            git pull --rebase origin main || true
             git push
           fi

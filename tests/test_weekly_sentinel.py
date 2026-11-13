@@ -1,5 +1,6 @@
 import unittest
 import sys
+import subprocess
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +29,24 @@ class TestWeeklySentinel(unittest.TestCase):
         # Run sentinel with save_status=False
         code = run_sentinel(force_refresh=False, json_only=True, save_status=False)
         self.assertIn(code, [0, 2])
+
+    def test_cli_exit_codes(self):
+        cli_script = str(PROJECT_ROOT / "src" / "check_weekly_signal.py")
+        # Default CLI run should exit 0 on clean execution
+        res_default = subprocess.run(
+            [sys.executable, cli_script, "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_default.returncode, 0)
+
+        # With --exit-code-on-change, exit code should be either 0 or 2
+        res_flag = subprocess.run(
+            [sys.executable, cli_script, "--json", "--exit-code-on-change"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertIn(res_flag.returncode, [0, 2])
 
 
 if __name__ == "__main__":
