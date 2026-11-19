@@ -1,38 +1,38 @@
 {
-  "timestamp": "2026-11-18T02:52:48.257152+00:00",
-  "latest_market_date": "2026-11-17",
+  "timestamp": "2026-11-19T02:31:27.912621+00:00",
+  "latest_market_date": "2026-11-18",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
-  "has_change": true,
-  "action": "DEFENSIVE ROTATION: Switch TLT -> XLU",
-  "instruction": "At next market open, rotate defensive sleeve: sell TLT and buy 100% XLU.",
+  "has_change": false,
+  "action": "MAINTAIN HOLDING: 100% XLU (DEF)",
+  "instruction": "No action required. Keep existing 100% position in XLU.",
   "current_state": {
     "regime": "DEF",
-    "asset": "TLT"
+    "asset": "XLU"
   },
   "next_state": {
     "regime": "DEF",
     "asset": "XLU",
-    "trigger_reason": "DEF Rotation (TLT -> XLU)"
+    "trigger_reason": ""
   },
   "active_block": {
-    "block_id": 264,
-    "start_date": "2026-11-11",
-    "days_active": 5,
-    "return_pct": 3.95,
-    "tqqq_return_pct": -8.4,
-    "alpha_vs_tqqq_pct": 12.35,
-    "trigger_reason": "RVol 39.7% > 36.0% | VR 2.03 > 1.45"
+    "block_id": 265,
+    "start_date": "2026-11-18",
+    "days_active": 1,
+    "return_pct": 1.27,
+    "tqqq_return_pct": 1.22,
+    "alpha_vs_tqqq_pct": 0.05,
+    "trigger_reason": "Hold XLU"
   },
   "actual_era_stats": {
     "all_blocks": {
-      "count": 158,
-      "wins": 87,
+      "count": 159,
+      "wins": 88,
       "losses": 71,
-      "win_rate": 55.1,
-      "avg_win": 14.18,
+      "win_rate": 55.3,
+      "avg_win": 14.03,
       "avg_loss": -3.49,
-      "payoff": 4.06
+      "payoff": 4.02
     },
     "tqqq_blocks": {
       "count": 46,
@@ -44,13 +44,13 @@
       "payoff": 4.94
     },
     "def_blocks": {
-      "count": 112,
-      "wins": 56,
+      "count": 113,
+      "wins": 57,
       "losses": 56,
-      "win_rate": 50.0,
-      "avg_win": 3.36,
+      "win_rate": 50.4,
+      "avg_win": 3.33,
       "avg_loss": -2.6,
-      "payoff": 1.29
+      "payoff": 1.28
     }
   }
 }
