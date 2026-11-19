@@ -637,7 +637,7 @@ def target_shuffling_permutation_test(
 
     is_ext = ("use_rsi_entry" in params) or ("use_spy50_exit" in params) or ("use_flight_safety_exit" in params)
     if is_ext and "rsi" in feats:
-        eq_real, _, _, ntr_real = simulate_2state_extended_numba(
+        eq_real, _, ast_real, ntr_real = simulate_2state_extended_numba(
             s_idx, feats["rvol"], feats["vr"], feats["spy_dist"], feats["credit_chg"],
             feats["is_donchian_low"], feats["bounce_pct_actual"], def_picks, close_mat, open_mat,
             feats.get("rsi", np.zeros(n)), feats.get("spy_50d_dist", np.zeros(n)), feats.get("flight_safety_mom", np.zeros(n)),
@@ -653,7 +653,7 @@ def target_shuffling_permutation_test(
             int(params.get("min_hold_tqqq", 2)), int(params.get("min_hold_def", 3)), int(params.get("rerank_def_days", 0)), 0
         )
     else:
-        eq_real, _, _, ntr_real = simulate_2state_numba(
+        eq_real, _, ast_real, ntr_real = simulate_2state_numba(
             s_idx, feats["rvol"], feats["vr"], feats["spy_dist"], feats["credit_chg"],
             feats["is_donchian_low"], feats["bounce_pct_actual"], def_picks, close_mat, open_mat,
             float(params["exit_rvol"]), float(params["exit_vr"]), float(params["exit_spy"]),
@@ -668,23 +668,37 @@ def target_shuffling_permutation_test(
 
     _, real_cagr, real_mdd, real_sharpe, _, real_calmar = compute_metrics_numba(eq_real, ntr_real)
 
-    daily_rets = eq_real[1:] / eq_real[:-1] - 1.0
+    # Precompute daily close-to-close return matrix for each asset column over the evaluation sample
+    loc0 = s_idx + 1
+    m = len(eq_real)
+    asset_daily_rets = (close_mat[loc0 + 1 : n] / close_mat[loc0 : n - 1]) - 1.0  # shape (m - 1, n_assets)
+    held_assets = ast_real[loc0 : n - 1]  # asset index held during each session t in loc0+1..n-1
+
     null_sharpes = np.empty(n_permutations, dtype=np.float64)
     null_cagrs = np.empty(n_permutations, dtype=np.float64)
 
     block_size = 20
-    n_blocks = (len(daily_rets) + block_size - 1) // block_size
-    ann_factor = 252.0 / len(daily_rets)
+    n_len = len(held_assets)
+    n_blocks = (n_len + block_size - 1) // block_size
+    ann_factor = 252.0 / max(1, n_len)
+    time_idx = np.arange(n_len)
 
     for p in range(n_permutations):
         perm_blocks = np.random.permutation(n_blocks)
-        shuffled_rets = []
+        shuff_ast = np.empty(n_len, dtype=np.int32)
+        pos = 0
         for b in perm_blocks:
             b_s = b * block_size
-            b_e = min(len(daily_rets), (b + 1) * block_size)
-            shuffled_rets.extend(daily_rets[b_s:b_e])
-        shuffled_arr = np.array(shuffled_rets[:len(daily_rets)], dtype=np.float64)
+            b_e = min(n_len, (b + 1) * block_size)
+            seg_len = b_e - b_s
+            if pos + seg_len > n_len:
+                seg_len = n_len - pos
+            shuff_ast[pos : pos + seg_len] = held_assets[b_s : b_s + seg_len]
+            pos += seg_len
+            if pos >= n_len:
+                break
 
+        shuffled_arr = asset_daily_rets[time_idx, shuff_ast]
         mean_shuff = float(np.mean(shuffled_arr))
         std_shuff = float(np.std(shuffled_arr))
         null_sharpes[p] = (mean_shuff / max(1e-12, std_shuff)) * math.sqrt(ANNUALIZE)

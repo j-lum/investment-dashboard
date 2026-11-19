@@ -57,11 +57,7 @@ from src.tqqq_def_2step_backtest import (
 
 def load_extended_dataset() -> Tuple[pd.DataFrame, pd.DataFrame, List[str], str, int]:
     """Load or build the complete 27.6-year extended dataset."""
-    px_c, px_o, eval_meta = build_extended_market_data(
-        start_date="1999-03-10",
-        end_date="2026-10-28",
-        save_csv=True,
-    )
+    px_c, px_o = download_market_data(use_extended=True)
     dates = [d.strftime("%Y-%m-%d") for d in px_c.index]
     cutoff_date = "2010-02-11"
     cutoff_idx = dates.index(cutoff_date) if cutoff_date in dates else 2482
@@ -95,14 +91,14 @@ def build_candidate_permutations() -> List[Dict[str, Any]]:
             "name": "2-State Max-Return Pure Block",
             "family": "Baseline Pure Block",
             "params": {
-                "exit_rvol": 34.0, "exit_vr": 1.45, "exit_spy": -3.5,
+                "exit_rvol": 25.0, "exit_vr": 1.45, "exit_spy": -3.0,
                 "use_credit_exit": False, "exit_credit": -4.0,
                 "use_donchian_exit": True, "donchian_rvol_ge": 16.0,
                 "bull_spy_thr": 99.0, "bull_rvol_buf": 0.0, "bull_vr_buf": 0.0,
-                "entry_rvol": 32.0, "entry_vr": 1.25, "entry_spy": -2.0,
+                "entry_rvol": 22.0, "entry_vr": 1.30, "entry_spy": -3.0,
                 "entry_logic_mode": 2, "donchian_rec_mode": 2,
                 "recovery_bounce_pct": 4.0, "recovery_timeout_days": 25,
-                "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 0,
+                "min_hold_tqqq": 2, "min_hold_def": 3, "rerank_def_days": 0,
                 "use_rsi_entry": False, "entry_rsi_min": 35.0,
                 "use_spy50_exit": False, "exit_spy50": -1.5,
                 "use_flight_safety_exit": False, "exit_flight_safety": 5.0,
@@ -122,6 +118,25 @@ def build_candidate_permutations() -> List[Dict[str, Any]]:
                 "entry_logic_mode": 0, "donchian_rec_mode": 2,
                 "recovery_bounce_pct": 3.0, "recovery_timeout_days": 25,
                 "min_hold_tqqq": 1, "min_hold_def": 4, "rerank_def_days": 5,
+                "use_rsi_entry": False, "entry_rsi_min": 35.0,
+                "use_spy50_exit": False, "exit_spy50": -1.5,
+                "use_flight_safety_exit": False, "exit_flight_safety": 5.0,
+                "def_sleeve": "60_20",
+            },
+        },
+        {
+            "key": "2state_bull_buf_weekly",
+            "name": "2-State Bull-Buffered Weekly Rotation",
+            "family": "Discovered Champion",
+            "params": {
+                "exit_rvol": 33.0, "exit_vr": 1.40, "exit_spy": -2.5,
+                "use_credit_exit": False, "exit_credit": -4.0,
+                "use_donchian_exit": True, "donchian_rvol_ge": 16.0,
+                "bull_spy_thr": 4.0, "bull_rvol_buf": 6.0, "bull_vr_buf": 0.0,
+                "entry_rvol": 22.0, "entry_vr": 1.30, "entry_spy": -2.5,
+                "entry_logic_mode": 0, "donchian_rec_mode": 2,
+                "recovery_bounce_pct": 3.0, "recovery_timeout_days": 25,
+                "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 5,
                 "use_rsi_entry": False, "entry_rsi_min": 35.0,
                 "use_spy50_exit": False, "exit_spy50": -1.5,
                 "use_flight_safety_exit": False, "exit_flight_safety": 5.0,
@@ -219,7 +234,7 @@ def build_candidate_permutations() -> List[Dict[str, Any]]:
                 "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 21,
                 "use_rsi_entry": True, "entry_rsi_min": 36.0,
                 "use_spy50_exit": True, "exit_spy50": -2.0,
-                "use_flight_safety_exit": True, "exit_flight_safety": 5.0,
+                "use_flight_safety_exit": True, "exit_flight_safety": 4.5,
                 "def_sleeve": "63_21",
             },
         },
@@ -238,14 +253,15 @@ def run_full_analysis():
 
     # Precompute features
     print("[1/5] Precomputing existing and new signal features...")
-    feats = precompute_signal_features(px_c)
-    s_idx = feats["start_idx"]
+    feats_40 = precompute_signal_features(px_c, donchian_window=40)
+    feats = precompute_signal_features(px_c, donchian_window=50)
+    s_idx = int(feats_40["start_idx"])
     print(f"Signal features ready. Start index: {s_idx} ({dates[s_idx]}) | Evaluation length: {len(dates) - s_idx - 1:,} sessions")
 
     # Defensive sleeves
     print("[2/5] Precomputing defensive sleeve selections...")
     picks_63_21, asset_names = compute_defensive_picks(px_c, mom_long_days=63, mom_short_days=21, ext_sma_window=50, ext_max_pct=15.0)
-    picks_60_20, _ = compute_defensive_picks(px_c, mom_long_days=60, mom_short_days=20, ext_sma_window=50, ext_max_pct=15.0)
+    picks_60_20, _ = compute_defensive_picks(px_c, mom_long_days=60, mom_short_days=20, ext_sma_window=50, ext_max_pct=20.0)
 
     close_mat = px_c[asset_names].values.astype(np.float64)
     open_mat = px_o[asset_names].values.astype(np.float64)
@@ -254,12 +270,12 @@ def run_full_analysis():
     loc0 = s_idx + 1
     tqqq_close = px_c["TQQQ"].values.astype(np.float64)
     tqqq_open = px_o["TQQQ"].values.astype(np.float64)
-    tqqq_eq = np.cumprod(tqqq_close[loc0:] / tqqq_open[loc0:])
+    tqqq_eq = tqqq_close[loc0:] / tqqq_open[loc0]
     t_ret, t_cagr, t_mdd, t_sh, _, t_cal = compute_metrics_numba(tqqq_eq, 0)
 
     qqq_close = px_c["QQQ"].values.astype(np.float64)
     qqq_open = px_o["QQQ"].values.astype(np.float64)
-    qqq_eq = np.cumprod(qqq_close[loc0:] / qqq_open[loc0:])
+    qqq_eq = qqq_close[loc0:] / qqq_open[loc0]
     q_ret, q_cagr, q_mdd, q_sh, _, q_cal = compute_metrics_numba(qqq_eq, 0)
 
     print(f"Benchmarks over sample: TQQQ CAGR={t_cagr:.2f}% (MaxDD={t_mdd:.2f}%) | QQQ CAGR={q_cagr:.2f}% (MaxDD={q_mdd:.2f}%)\n")

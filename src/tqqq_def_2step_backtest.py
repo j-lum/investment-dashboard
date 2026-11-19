@@ -138,11 +138,15 @@ def download_market_data(
             try:
                 px_adj = pd.read_csv(close_file, index_col=0, parse_dates=True)
                 px_open_adj = pd.read_csv(open_file, index_col=0, parse_dates=True)
-                if start_date or end_date:
-                    px_adj = px_adj.loc[start_date:end_date]
-                    px_open_adj = px_open_adj.loc[start_date:end_date]
-                print(f"[MarketData] Local data is up to date ({freshness['reason']}). Loaded {len(px_adj)} sessions: {px_adj.index[0].strftime('%Y-%m-%d')} -> {px_adj.index[-1].strftime('%Y-%m-%d')}.")
-                return px_adj, px_open_adj
+                req_global = {"UPRO", "SSO", "EFA", "EEM", "EWJ", "IEF", "XLP"}
+                if use_extended and not req_global.issubset(set(px_adj.columns)):
+                    print("[MarketData] Expanding cached extended dataset with Global ETFs (UPRO, SSO, EFA, EEM, EWJ, IEF, XLP)...")
+                else:
+                    if start_date or end_date:
+                        px_adj = px_adj.loc[start_date:end_date]
+                        px_open_adj = px_open_adj.loc[start_date:end_date]
+                    print(f"[MarketData] Local data is up to date ({freshness['reason']}). Loaded {len(px_adj)} sessions: {px_adj.index[0].strftime('%Y-%m-%d')} -> {px_adj.index[-1].strftime('%Y-%m-%d')}.")
+                    return px_adj, px_open_adj
             except Exception as exc:
                 print(f"[MarketData] Cache read failed ({exc}), fetching latest data from Yahoo Finance...")
 
@@ -422,12 +426,14 @@ def simulate_2state_numba(
         via_donchian = False
 
     days_in = 0
+    days_in_asset = 0
     state_arr[start_idx] = curr_state
     asset_arr[start_idx] = curr_asset
     n_transitions = 0
 
     for i in range(start_idx + 1, n):
         days_in += 1
+        days_in_asset += 1
         ri = rvol[i]
         vi = vr[i]
         si = trend_dist[i]
@@ -450,14 +456,14 @@ def simulate_2state_numba(
                     new_state = 0  # Move to DEF
                     via_donchian = use_donchian_exit and di
         else:  # Currently in DEF
-            if days_in >= min_hold_def:
+            if days_in >= min_hold_def and days_in_asset >= min_hold_def:
                 if entry_logic_mode == 0:
                     core_ok = (ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)
                 elif entry_logic_mode == 1:
                     core_ok = ((ri < entry_rvol) or (vi < entry_vr)) and (si > entry_spy)
                 else:
                     core_ok = ((ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)) or (
-                        bi and (vi < entry_vr * 1.15) and (si > entry_spy - 2.0)
+                        bi and (ri < entry_rvol * 1.15) and (vi < entry_vr * 1.15) and (si > entry_spy - 2.0)
                     )
 
                 if via_donchian and donchian_rec_mode == 1:
@@ -465,7 +471,7 @@ def simulate_2state_numba(
                     ok = core_ok and rec_ok
                 elif via_donchian and donchian_rec_mode == 2:
                     rec_ok = bi or (days_in >= recovery_timeout_days)
-                    ok = core_ok or (rec_ok and (si > entry_spy) and (ri < entry_rvol * 1.15))
+                    ok = core_ok or (rec_ok and (si > entry_spy) and (ri < entry_rvol * 1.15) and (vi < entry_vr * 1.15))
                 else:
                     ok = core_ok
 
@@ -477,13 +483,21 @@ def simulate_2state_numba(
             n_transitions += 1
             curr_state = new_state
             days_in = 0
+            days_in_asset = 0
             if curr_state == 1:
                 curr_asset = 0
             else:
                 curr_asset = def_pick_idx[i]
         else:
-            if curr_state == 0 and rerank_def_days > 0 and (days_in % rerank_def_days == 0):
-                curr_asset = def_pick_idx[i]
+            if (
+                curr_state == 0
+                and rerank_def_days > 0
+                and days_in_asset >= min_hold_def
+                and (days_in_asset % rerank_def_days == 0)
+            ):
+                if def_pick_idx[i] != curr_asset:
+                    curr_asset = def_pick_idx[i]
+                    days_in_asset = 0
 
         state_arr[i] = curr_state
         asset_arr[i] = curr_asset
@@ -593,12 +607,14 @@ def simulate_2state_extended_numba(
         via_donchian = False
 
     days_in = 0
+    days_in_asset = 0
     state_arr[start_idx] = curr_state
     asset_arr[start_idx] = curr_asset
     n_transitions = 0
 
     for i in range(start_idx + 1, n):
         days_in += 1
+        days_in_asset += 1
         ri = rvol[i]
         vi = vr[i]
         si = trend_dist[i]
@@ -623,14 +639,14 @@ def simulate_2state_extended_numba(
                     new_state = 0  # Move to DEF
                     via_donchian = use_donchian_exit and di
         else:  # Currently in DEF
-            if days_in >= min_hold_def:
+            if days_in >= min_hold_def and days_in_asset >= min_hold_def:
                 if entry_logic_mode == 0:
                     core_ok = (ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)
                 elif entry_logic_mode == 1:
                     core_ok = ((ri < entry_rvol) or (vi < entry_vr)) and (si > entry_spy)
                 else:
                     core_ok = ((ri < entry_rvol) and (vi < entry_vr) and (si > entry_spy)) or (
-                        bi and (vi < entry_vr * 1.15) and (si > entry_spy - 2.0)
+                        bi and (ri < entry_rvol * 1.15) and (vi < entry_vr * 1.15) and (si > entry_spy - 2.0)
                     )
 
                 # Optional RSI recovery gate: avoid entering while selling momentum is in free-fall
@@ -640,8 +656,8 @@ def simulate_2state_extended_numba(
                     rec_ok = bi or (days_in >= recovery_timeout_days)
                     ok = core_ok and rec_ok and rsi_ok
                 elif via_donchian and donchian_rec_mode == 2:
-                    rec_ok = (bi and (si > entry_spy)) or core_ok
-                    ok = rec_ok and rsi_ok
+                    rec_ok = bi or (days_in >= recovery_timeout_days)
+                    ok = (core_ok or (rec_ok and (si > entry_spy) and (ri < entry_rvol * 1.15) and (vi < entry_vr * 1.15))) and rsi_ok
                 else:
                     ok = core_ok and rsi_ok
 
@@ -653,13 +669,21 @@ def simulate_2state_extended_numba(
             n_transitions += 1
             curr_state = new_state
             days_in = 0
+            days_in_asset = 0
             if curr_state == 1:
                 curr_asset = 0
             else:
                 curr_asset = def_pick_idx[i]
         else:
-            if curr_state == 0 and rerank_def_days > 0 and (days_in % rerank_def_days == 0):
-                curr_asset = def_pick_idx[i]
+            if (
+                curr_state == 0
+                and rerank_def_days > 0
+                and days_in_asset >= min_hold_def
+                and (days_in_asset % rerank_def_days == 0)
+            ):
+                if def_pick_idx[i] != curr_asset:
+                    curr_asset = def_pick_idx[i]
+                    days_in_asset = 0
 
         state_arr[i] = curr_state
         asset_arr[i] = curr_asset

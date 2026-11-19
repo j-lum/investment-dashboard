@@ -1,0 +1,12 @@
+Key,Strategy,MinHold_Violations,Full_CAGR_%,Full_MaxDD_%,Full_Sharpe,Full_Calmar,Full_Mult_x,Synth_00_10_CAGR_%,Synth_00_10_MaxDD_%,Actual_10_26_CAGR_%,Actual_10_26_MaxDD_%,Actual_10_26_Calmar,Boot_P5_CAGR_%,Boot_P95_TailDD_%,Choppy5Y_Med_CAGR_%,Choppy5Y_Pos_Prob_%,Shuff_p_val,Shuff_Z,Noise_Ret_%,Stab_Ratio,Sw_per_Yr
+2state_low_dd,2-State Low-DD Pure Block (Baseline),0,36.3,-48.82,0.97,0.74,3755.3,9.19,-48.82,55.32,-43.51,1.27,21.9,-75.37,-2.03,43.9,0.002,6.24,81.3,0.86,7.3
+2state_max_ret,2-State Max-Return Pure Block (Baseline),0,37.11,-48.82,0.98,0.76,4390.0,11.07,-48.82,55.21,-45.34,1.22,22.01,-76.32,-1.48,45.1,0.002,6.45,85.7,0.89,6.2
+2state_weekly_rot,2-State Weekly DEF Rotation (Baseline),0,36.44,-50.11,0.97,0.73,3856.6,14.69,-44.7,50.74,-50.11,1.01,20.79,-78.36,-7.85,31.7,0.002,6.39,96.0,1.0,4.3
+new_bull_buf_pure_block,NEW: 2-State Bull-Buffered Pure Block (RVol 25+4% Buf),0,35.96,-52.03,0.95,0.69,3513.2,11.09,-52.03,53.15,-45.34,1.17,20.57,-78.89,-5.18,35.0,0.002,6.25,90.8,0.92,5.6
+new_biweekly_def_rot,"NEW: 2-State Bi-Weekly DEF Rotation (10d Re-Rank, 4d MinHold)",0,32.34,-65.7,0.88,0.49,1714.6,17.82,-50.97,41.35,-65.7,0.63,16.67,-82.24,-13.5,19.3,0.002,5.71,95.9,1.07,4.9
+new_weekly_low_dd_hybrid,NEW: 2-State Tight-Exit Weekly Rotation (RVol 25 / 5d Rot),0,34.65,-46.03,0.94,0.75,2714.9,18.93,-43.94,44.87,-46.03,0.97,19.28,-77.81,-1.76,44.5,0.002,6.04,96.3,0.96,5.4
+new_credit_guarded_block,NEW: 2-State Credit-Spread Guarded Block (HYG/LQD + Bull Buf),0,39.1,-59.27,0.99,0.66,6808.0,13.5,-59.27,56.23,-47.49,1.18,22.8,-78.11,-4.83,39.6,0.002,6.57,80.8,0.98,6.8
+new_rsi_bull_buf_rot,NEW: 2-State RSI-14 + Bull-Buffer Weekly Rotation,0,33.08,-58.42,0.9,0.57,1985.8,15.2,-52.15,44.5,-58.42,0.76,17.32,-81.94,-10.8,25.7,0.002,5.87,95.5,1.08,5.3
+new_fast_mom_def_block,NEW: 2-State Fast-Momentum Defensive Sleeve (42d/14d Blend),0,37.27,-58.52,0.98,0.64,4526.5,12.97,-58.52,53.95,-45.34,1.19,21.93,-77.8,-1.18,46.9,0.002,6.61,86.6,0.97,6.0
+new_3state_weekly_def,NEW: 3-State Multi-Step + Weekly DEF Rotation (3d MinHold),0,29.9,-46.79,0.88,0.64,1044.8,11.91,-42.66,41.82,-46.79,0.89,16.27,-78.35,-7.07,31.3,0.002,5.31,92.5,1.02,6.9
+grid_rank1_champion,"NEW Grid #1: RVol 33/22 VR 1.40/1.30 (Buf+6%, Rrk=5d)",0,43.78,-45.6,1.1,0.96,15510.5,24.14,-40.28,56.77,-45.6,1.24,28.2,-72.74,5.77,66.9,0.002,7.57,82.9,0.93,5.3

@@ -107,12 +107,14 @@ def simulate_3state_extended_numba(
 
     via_donchian = (curr_state == 0) and use_donchian and d0
     days_in = 0
+    days_in_asset = 0
     state_arr[start_idx] = curr_state
     asset_arr[start_idx] = curr_asset
     n_transitions = 0
 
     for i in range(start_idx + 1, n):
         days_in += 1
+        days_in_asset += 1
         ri = rvol[i]
         vi = vr[i]
         si = trend_dist[i]
@@ -152,7 +154,7 @@ def simulate_3state_extended_numba(
         new_state = curr_state
         new_donch = via_donchian
 
-        if days_in >= min_hold_days:
+        if days_in >= min_hold_days and days_in_asset >= min_hold_days:
             if curr_state == 2:  # TQQQ
                 if t2q_trig:
                     new_state = 1
@@ -178,6 +180,7 @@ def simulate_3state_extended_numba(
             curr_state = new_state
             via_donchian = new_donch
             days_in = 0
+            days_in_asset = 0
             if curr_state == 2:
                 curr_asset = 0
             elif curr_state == 1:
@@ -185,8 +188,15 @@ def simulate_3state_extended_numba(
             else:
                 curr_asset = def_pick_idx[i]
         else:
-            if curr_state == 0 and (rerank_def_days > 0) and (days_in % rerank_def_days == 0):
-                curr_asset = def_pick_idx[i]
+            if (
+                curr_state == 0
+                and (rerank_def_days > 0)
+                and days_in_asset >= min_hold_days
+                and (days_in_asset % rerank_def_days == 0)
+            ):
+                if def_pick_idx[i] != curr_asset:
+                    curr_asset = def_pick_idx[i]
+                    days_in_asset = 0
 
         state_arr[i] = curr_state
         asset_arr[i] = curr_asset

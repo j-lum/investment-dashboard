@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-19T02:31:27.912621+00:00",
+  "timestamp": "2026-11-19T08:40:02.487087+00:00",
   "latest_market_date": "2026-11-18",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
@@ -16,41 +16,41 @@
     "trigger_reason": ""
   },
   "active_block": {
-    "block_id": 265,
-    "start_date": "2026-11-18",
-    "days_active": 1,
-    "return_pct": 1.27,
-    "tqqq_return_pct": 1.22,
-    "alpha_vs_tqqq_pct": 0.05,
-    "trigger_reason": "Hold XLU"
+    "block_id": 256,
+    "start_date": "2026-11-16",
+    "days_active": 3,
+    "return_pct": -1.38,
+    "tqqq_return_pct": -9.08,
+    "alpha_vs_tqqq_pct": 7.71,
+    "trigger_reason": "DEF Sleeve Rotation (TLT -> XLU, 5d Re-Rank)"
   },
   "actual_era_stats": {
     "all_blocks": {
-      "count": 159,
-      "wins": 88,
-      "losses": 71,
-      "win_rate": 55.3,
-      "avg_win": 14.03,
-      "avg_loss": -3.49,
-      "payoff": 4.02
+      "count": 150,
+      "wins": 80,
+      "losses": 70,
+      "win_rate": 53.3,
+      "avg_win": 15.07,
+      "avg_loss": -4.01,
+      "payoff": 3.76
     },
     "tqqq_blocks": {
-      "count": 46,
-      "wins": 31,
+      "count": 42,
+      "wins": 27,
       "losses": 15,
-      "win_rate": 67.4,
-      "avg_win": 33.72,
-      "avg_loss": -6.83,
-      "payoff": 4.94
+      "win_rate": 64.3,
+      "avg_win": 37.87,
+      "avg_loss": -8.73,
+      "payoff": 4.34
     },
     "def_blocks": {
-      "count": 113,
-      "wins": 57,
-      "losses": 56,
-      "win_rate": 50.4,
-      "avg_win": 3.33,
-      "avg_loss": -2.6,
-      "payoff": 1.28
+      "count": 108,
+      "wins": 53,
+      "losses": 55,
+      "win_rate": 49.1,
+      "avg_win": 3.46,
+      "avg_loss": -2.72,
+      "payoff": 1.27
     }
   }
 }

@@ -28,6 +28,16 @@ from src.overfitting_guards import (
     evaluate_regime_discrepancy,
     summarize_bootstrap_results,
 )
+from src.anti_overfit_strategies import (
+    precompute_anti_overfit_features,
+    run_dual_engine_strategy,
+    run_single_anti_overfit,
+)
+from src.global_basket_strategies import (
+    GLOBAL_BASKET_ASSETS,
+    precompute_global_basket_matrices,
+    run_global_basket_suite,
+)
 
 
 def explain_2state_trigger(
@@ -60,7 +70,7 @@ def explain_2state_trigger(
         if cfg.get("use_credit_exit", False) and ci < cfg.get("exit_credit", -4.0):
             reasons.append(f"HYG/LQD {ci:+.1f}% < {cfg.get('exit_credit', -4.0):+.1f}%")
         if cfg.get("use_donchian_exit", True) and di:
-            reasons.append("QQQ 40d Donchian Low")
+            reasons.append("QQQ 50d Donchian Low")
         if cfg.get("use_spy50_exit", False) and spy50_i < cfg.get("exit_spy50", -1.5):
             reasons.append(f"SPY50d {spy50_i:+.1f}% < {cfg.get('exit_spy50', -1.5):+.1f}%")
         if cfg.get("use_flight_safety_exit", False) and flight_i > cfg.get("exit_flight_safety", 5.0):
@@ -223,6 +233,8 @@ def build_strategy_payload(
     close_mat: Optional[np.ndarray] = None,
     open_mat: Optional[np.ndarray] = None,
     precomputed_rob: Optional[Dict[str, Any]] = None,
+    regimes_override: Optional[List[str]] = None,
+    assets_override: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Build complete serialized timeline, switch events, contiguous blocks, KPI metrics, and robustness stats."""
     loc0 = start_idx + 1
@@ -234,14 +246,20 @@ def build_strategy_payload(
     switches: List[Dict[str, Any]] = []
     blocks: List[Dict[str, Any]] = []
 
+    use_override = regimes_override is not None and assets_override is not None
+
     for j in range(m):
         sig_i = loc0 + j - 1
-        st = int(state_arr[sig_i])
-        ast = asset_names[int(asset_arr[sig_i])]
-        if is_3state:
-            reg = "TQQQ" if st == 2 else ("QLD" if st == 1 else "DEF")
+        if use_override:
+            reg = regimes_override[sig_i]
+            ast = assets_override[sig_i]
         else:
-            reg = "TQQQ" if st == 1 else "DEF"
+            st = int(state_arr[sig_i])
+            ast = asset_names[int(asset_arr[sig_i])]
+            if is_3state:
+                reg = "TQQQ" if st == 2 else ("QLD" if st == 1 else "DEF")
+            else:
+                reg = "TQQQ" if st == 1 else "DEF"
         regimes.append(reg)
         assets.append(ast)
 
@@ -318,9 +336,33 @@ def build_strategy_payload(
     cagr_p2 = ((eq[-1] / eq[split_idx - 1]) ** (252.0 / max(1, m - split_idx)) - 1.0) * 100.0
 
     years = max(0.1, (m - 1) / 252.0)
-    tqqq_days = sum(1 for r in regimes if r == "TQQQ")
-    qld_days = sum(1 for r in regimes if r == "QLD")
-    def_days = sum(1 for r in regimes if r == "DEF")
+    tqqq_days = 0.0
+    qld_days = 0.0
+    def_days = 0.0
+    for r, ast in zip(regimes, assets):
+        if r == "TQQQ":
+            tqqq_days += 1.0
+        elif r == "QLD":
+            if "/" in ast and ("TQQQ" in ast or "QLD" in ast):
+                for tok in ast.split("/"):
+                    if tok == "TQQQ":
+                        tqqq_days += 0.5
+                    elif tok == "QLD":
+                        qld_days += 0.5
+                    else:
+                        def_days += 0.5
+            else:
+                qld_days += 1.0
+        elif r == "SPLIT":
+            for tok in ast.split("/"):
+                if tok == "TQQQ":
+                    tqqq_days += 0.5
+                elif tok == "QLD":
+                    qld_days += 0.5
+                else:
+                    def_days += 0.5
+        else:
+            def_days += 1.0
 
     # Anti-Overfitting Telemetry (Block Bootstrap 300 paths, Stability stencil, DSR, Regime Invariance)
     boot_c, boot_d, boot_cal, boot_bmk = bootstrap_strategy_returns_numba(
@@ -332,7 +374,16 @@ def build_strategy_payload(
 
     stab_ratio = 1.0
     is_cliff = False
-    if not is_3state and params_summary and "exit_rvol" in params_summary and close_mat is not None and open_mat is not None and def_pick_arr is not None:
+    if (
+        not is_3state
+        and params_summary
+        and "exit_rvol" in params_summary
+        and "entry_spy" in params_summary
+        and "vr60_thr" not in params_summary
+        and close_mat is not None
+        and open_mat is not None
+        and def_pick_arr is not None
+    ):
         p_stab = evaluate_parameter_stability(feats, def_pick_arr, close_mat, open_mat, params_summary)
         stab_ratio = p_stab["stability_ratio"]
         is_cliff = p_stab["param_cliff_flag"]
@@ -364,14 +415,21 @@ def build_strategy_payload(
     # Upcoming / next session state evaluated at close of latest session
     latest_sig_i = loc0 + m - 1
     next_signal = None
-    if latest_sig_i < len(state_arr):
-        cur_st = int(state_arr[latest_sig_i - 1])
-        cur_ast = asset_names[int(asset_arr[latest_sig_i - 1])]
-        nxt_st = int(state_arr[latest_sig_i])
-        nxt_ast = asset_names[int(asset_arr[latest_sig_i])]
+    seq_len = len(regimes_override) if use_override else len(state_arr)
+    if latest_sig_i < seq_len:
+        if use_override:
+            cur_reg = regimes_override[latest_sig_i - 1]
+            cur_ast = assets_override[latest_sig_i - 1]
+            nxt_reg = regimes_override[latest_sig_i]
+            nxt_ast = assets_override[latest_sig_i]
+        else:
+            cur_st = int(state_arr[latest_sig_i - 1])
+            cur_ast = asset_names[int(asset_arr[latest_sig_i - 1])]
+            nxt_st = int(state_arr[latest_sig_i])
+            nxt_ast = asset_names[int(asset_arr[latest_sig_i])]
 
-        cur_reg = ("TQQQ" if cur_st == 2 else ("QLD" if cur_st == 1 else "DEF")) if is_3state else ("TQQQ" if cur_st == 1 else "DEF")
-        nxt_reg = ("TQQQ" if nxt_st == 2 else ("QLD" if nxt_st == 1 else "DEF")) if is_3state else ("TQQQ" if nxt_st == 1 else "DEF")
+            cur_reg = ("TQQQ" if cur_st == 2 else ("QLD" if cur_st == 1 else "DEF")) if is_3state else ("TQQQ" if cur_st == 1 else "DEF")
+            nxt_reg = ("TQQQ" if nxt_st == 2 else ("QLD" if nxt_st == 1 else "DEF")) if is_3state else ("TQQQ" if nxt_st == 1 else "DEF")
 
         has_change = (cur_reg != nxt_reg) or (cur_ast != nxt_ast)
         trig = reasons[latest_sig_i] if (has_change and latest_sig_i < len(reasons) and reasons[latest_sig_i]) else ""
@@ -431,6 +489,7 @@ class DashboardEngine:
         self.all_dates = [d.strftime("%Y-%m-%d") for d in self.px_c.index]
         self.feats = precompute_signal_features(self.px_c, donchian_window=40)
         self.feats_50 = precompute_signal_features(self.px_c, donchian_window=50)
+        self.feats_anti = precompute_anti_overfit_features(self.px_c, self.feats_50)
         self.start_idx = int(self.feats["start_idx"])
         self.loc0 = self.start_idx + 1
         self.dates = self.all_dates[self.loc0 :]
@@ -554,6 +613,11 @@ class DashboardEngine:
                     spy50_i=spy50_i,
                     flight_i=flight_i,
                 )
+            elif ast_arr[i] != ast_arr[i - 1]:
+                prev_ast = self.asset_names[int(ast_arr[i - 1])]
+                new_ast = self.asset_names[int(ast_arr[i])]
+                rrk = int(cfg.get("rerank_def_days", 0))
+                reasons[i] = f"DEF Sleeve Rotation ({prev_ast} -> {new_ast}, {rrk}d Re-Rank)"
         return eq, st_arr, ast_arr, reasons
 
     def _build_initial_payload(self) -> Dict[str, Any]:
@@ -563,9 +627,9 @@ class DashboardEngine:
         )
         s_3o = build_strategy_payload(
             "3state_orig",
-            "3-State Original (TQQQ ↔ QLD ↔ DEF)",
-            "3-State (1-Step)",
-            "3-State Baseline",
+            "Stepped QLD Buffer (1-Step)",
+            "Stepped 1-Step",
+            "Stepped QLD Buffer",
             "#A78BFA",
             self.dates,
             self.all_dates,
@@ -588,9 +652,9 @@ class DashboardEngine:
         )
         s_3m = build_strategy_payload(
             "3state_multi",
-            "3-State Multi-Step (Direct Jump Allowed)",
-            "3-State (Multi)",
-            "3-State Baseline",
+            "Stepped QLD Buffer (Direct Jump)",
+            "Stepped Direct",
+            "Stepped QLD Buffer",
             "#818CF8",
             self.dates,
             self.all_dates,
@@ -622,9 +686,9 @@ class DashboardEngine:
         eq_p1, st_p1, ast_p1, rsn_p1 = self._run_2state_with_reasons(cfg_low_dd, self.def_pick_63_21, self.feats_50)
         s_p1 = build_strategy_payload(
             "2state_low_dd",
-            "2-State Low-DD Pure Block (TQQQ ↔ DEF)",
-            "2-State Low-DD",
-            "2-State Pure Block",
+            "Low-DD Pure Block [B1]",
+            "B1 Low-DD",
+            "Pure Block",
             "#10B981",
             self.dates,
             self.all_dates,
@@ -659,9 +723,9 @@ class DashboardEngine:
         eq_p2, st_p2, ast_p2, rsn_p2 = self._run_2state_with_reasons(cfg_max_ret, self.def_pick_63_21, self.feats_50)
         s_p2 = build_strategy_payload(
             "2state_max_ret",
-            "2-State Max-Return Pure Block (TQQQ ↔ DEF)",
-            "2-State Max-Ret",
-            "2-State Pure Block",
+            "Max-Return Pure Block [B2]",
+            "B2 Max-Ret",
+            "Pure Block",
             "#38BDF8",
             self.dates,
             self.all_dates,
@@ -696,9 +760,9 @@ class DashboardEngine:
         eq_p3, st_p3, ast_p3, rsn_p3 = self._run_2state_with_reasons(cfg_weekly, self.def_pick_60_20, self.feats_50)
         s_p3 = build_strategy_payload(
             "2state_weekly_rot",
-            "2-State Weekly DEF Rotation (TQQQ ↔ DEF)",
-            "2-State Wk-Rot",
-            "2-State Active Sleeve",
+            "Weekly DEF Rotation",
+            "Weekly Rot",
+            "Active Rotation",
             "#F59E0B",
             self.dates,
             self.all_dates,
@@ -734,9 +798,9 @@ class DashboardEngine:
         eq_rsi, st_rsi, ast_rsi, rsn_rsi = self._run_2state_with_reasons(cfg_rsi, self.def_pick_63_21, self.feats_50)
         s_rsi = build_strategy_payload(
             "2state_rsi_filtered",
-            "2-State + RSI-14 Recovery Filter",
-            "2-State + RSI-14",
-            "New Signal Permutation",
+            "RSI-14 Recovery Filter",
+            "RSI-14 Filter",
+            "Signal Permutations",
             "#EC4899",
             self.dates,
             self.all_dates,
@@ -772,9 +836,9 @@ class DashboardEngine:
         eq_mac, st_mac, ast_mac, rsn_mac = self._run_2state_with_reasons(cfg_macro, self.def_pick_63_21, self.feats_50)
         s_mac = build_strategy_payload(
             "2state_macro_flight",
-            "2-State + Flight-to-Safety Macro",
-            "2-State + Macro",
-            "New Signal Permutation",
+            "Flight-to-Safety Macro",
+            "Macro Flight",
+            "Signal Permutations",
             "#06B6D4",
             self.dates,
             self.all_dates,
@@ -812,9 +876,9 @@ class DashboardEngine:
         eq_allw, st_allw, ast_allw, rsn_allw = self._run_2state_with_reasons(cfg_allw, self.def_pick_63_21, self.feats_50)
         s_allw = build_strategy_payload(
             "2state_all_weather_multi",
-            "2-State Multi-Signal All-Weather",
-            "2-State All-Weather",
-            "Combined Multi-Signal",
+            "Multi-Signal All-Weather",
+            "All-Weather",
+            "Signal Permutations",
             "#8B5CF6",
             self.dates,
             self.all_dates,
@@ -834,13 +898,406 @@ class DashboardEngine:
             precomputed_rob=self.perm_report.get("2state_all_weather_multi"),
         )
 
+        # 9. 2-State Bull-Buffered Weekly Rotation (#1 Discovered Strict-Rule Strategy)
+        cfg_bbw = {
+            "exit_rvol": 33.0, "exit_vr": 1.40, "exit_spy": -2.5,
+            "use_credit_exit": False, "exit_credit": -4.0,
+            "use_donchian_exit": True, "donchian_rvol_ge": 16.0,
+            "bull_spy_thr": 4.0, "bull_rvol_buf": 6.0, "bull_vr_buf": 0.0,
+            "entry_rvol": 22.0, "entry_vr": 1.30, "entry_spy": -2.5,
+            "entry_logic_mode": 0, "donchian_rec_mode": 2,
+            "recovery_bounce_pct": 3.0, "recovery_timeout_days": 25,
+            "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 5,
+            "def_sleeve": "60_20",
+        }
+        eq_bbw, st_bbw, ast_bbw, rsn_bbw = self._run_2state_with_reasons(cfg_bbw, self.def_pick_60_20, self.feats_50)
+        s_bbw = build_strategy_payload(
+            "2state_bull_buf_weekly",
+            "Bull-Buffered Weekly Rotation",
+            "Bull-Buf Wk",
+            "Active Rotation",
+            "#14B8A6",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_bbw,
+            self.tqqq_eq,
+            st_bbw,
+            ast_bbw,
+            self.asset_names,
+            rsn_bbw,
+            self.feats_50,
+            is_3state=False,
+            params_summary=cfg_bbw,
+            def_pick_arr=self.def_pick_60_20,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_bull_buf_weekly"),
+        )
+
+        # 10. OOS-Pure VR60 Weekly (Zero Bull-Buffer Anti-Overfit 2-State)
+        cfg_n2 = {
+            "exit_rvol": 33.0, "exit_vr": 1.40, "exit_spy": -2.5, "bull_rvol_buf": 0.0,
+            "entry_rvol": 22.0, "entry_vr": 1.30, "entry_logic_mode": 0,
+            "vr60_thr": 1.55, "interm_vr60_thr": 99.0, "use_lowvol_donch": False,
+            "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 5, "use_qld_step": False,
+            "def_sleeve": "60_20",
+        }
+        eq_n2, st_n2, ast_n2, _, rsn_n2 = run_single_anti_overfit(
+            self.feats_anti, self.def_pick_60_20, self.close_mat, self.open_mat, self.asset_names, cfg_n2
+        )
+        s_n2 = build_strategy_payload(
+            "2state_oos_pure_vr60",
+            "OOS-Pure VR60 Weekly [N2]",
+            "N2 OOS-Pure VR60",
+            "Anti-Overfit Core",
+            "#60A5FA",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_n2,
+            self.tqqq_eq,
+            st_n2,
+            ast_n2,
+            self.asset_names,
+            rsn_n2,
+            self.feats_anti,
+            is_3state=False,
+            params_summary=cfg_n2,
+            def_pick_arr=self.def_pick_60_20,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("2state_oos_pure_vr60"),
+        )
+
+        # 11. Synthetic-First Structural QLD (Zero Bull-Buffer 3-State Anti-Overfit)
+        cfg_n3 = {
+            "exit_rvol": 28.0, "exit_vr": 1.35, "exit_spy": -2.5, "bull_rvol_buf": 0.0,
+            "entry_rvol": 22.0, "entry_vr": 1.30, "entry_logic_mode": 2,
+            "vr60_thr": 1.55, "interm_vr60_thr": 1.25, "use_lowvol_donch": True,
+            "min_hold_tqqq": 1, "min_hold_def": 3, "rerank_def_days": 5, "use_qld_step": True,
+            "def_sleeve": "60_20",
+        }
+        eq_n3, st_n3, ast_n3, _, rsn_n3 = run_single_anti_overfit(
+            self.feats_anti, self.def_pick_60_20, self.close_mat, self.open_mat, self.asset_names, cfg_n3
+        )
+        s_n3 = build_strategy_payload(
+            "3state_synth_qld",
+            "Synth-1st Structural QLD [N3]",
+            "N3 Synth-QLD",
+            "Anti-Overfit Core",
+            "#22D3EE",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_n3,
+            self.tqqq_eq,
+            st_n3,
+            ast_n3,
+            self.asset_names,
+            rsn_n3,
+            self.feats_anti,
+            is_3state=True,
+            params_summary=cfg_n3,
+            def_pick_arr=self.def_pick_60_20,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("3state_synth_qld"),
+        )
+
+        # 12. Dual-Engine Anti-Overfit Ensemble E2 (50% N2 + 50% N3)
+        eq_e2, _, reg_e2, ast_e2_lbl, rsn_e2 = run_dual_engine_strategy(
+            self.start_idx, self.close_mat, self.open_mat, self.asset_names,
+            "N2", st_n2, ast_n2, rsn_n2, False,
+            "N3", st_n3, ast_n3, rsn_n3, True,
+        )
+        cfg_e2 = {
+            "engine_1": "2state_oos_pure_vr60 (50%)",
+            "engine_2": "3state_synth_qld (50%)",
+            "def_sleeve": "60_20",
+            "rerank_def_days": 5,
+            "min_hold_def": 3,
+        }
+        s_e2 = build_strategy_payload(
+            "dual_engine_e2",
+            "Dual-Engine Anti-Overfit [E2: N2+N3]",
+            "E2 Dual-Engine",
+            "Dual-Engine Ensemble",
+            "#34D399",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_e2,
+            self.tqqq_eq,
+            st_n3,
+            ast_n3,
+            self.asset_names,
+            rsn_e2,
+            self.feats_anti,
+            is_3state=True,
+            params_summary=cfg_e2,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("dual_engine_e2"),
+            regimes_override=reg_e2,
+            assets_override=ast_e2_lbl,
+        )
+
+        # 13. Dual-Engine Low-Tail Ensemble E4 (50% B2 Max-Ret + 50% N3 Synth-QLD)
+        eq_e4, _, reg_e4, ast_e4_lbl, rsn_e4 = run_dual_engine_strategy(
+            self.start_idx, self.close_mat, self.open_mat, self.asset_names,
+            "B2", st_p2, ast_p2, rsn_p2, False,
+            "N3", st_n3, ast_n3, rsn_n3, True,
+        )
+        cfg_e4 = {
+            "engine_1": "2state_max_ret (50%)",
+            "engine_2": "3state_synth_qld (50%)",
+            "def_sleeve": "63_21 + 60_20",
+            "rerank_def_days": 5,
+            "min_hold_def": 3,
+        }
+        s_e4 = build_strategy_payload(
+            "dual_engine_e4",
+            "Dual-Engine Tail-Guard [E4: B2+N3]",
+            "E4 Tail-Guard",
+            "Dual-Engine Ensemble",
+            "#FBBF24",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            eq_e4,
+            self.tqqq_eq,
+            st_n3,
+            ast_n3,
+            self.asset_names,
+            rsn_e4,
+            self.feats_anti,
+            is_3state=True,
+            params_summary=cfg_e4,
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("dual_engine_e4"),
+            regimes_override=reg_e4,
+            assets_override=ast_e4_lbl,
+        )
+
+        # 14-19. Global Multi-Asset Basket Suite (G1..G3 + K=1..5 Sweep)
+        gb_mats = precompute_global_basket_matrices(self.px_c, self.px_o)
+        gb_suite = run_global_basket_suite(self.start_idx, self.feats_anti, gb_mats)
+
+        res_g1 = gb_suite["basket_global_2state"]
+        s_g1 = build_strategy_payload(
+            "basket_global_2state",
+            "Global Basket 2-State [G1: K=3 Assets/State]",
+            "G1 Global 2-State (K=3)",
+            "Global Multi-Asset Basket",
+            "#10B981",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            res_g1["eq"],
+            self.tqqq_eq,
+            res_g1["st_arr"],
+            ast_n2,
+            self.asset_names,
+            res_g1["reasons"],
+            self.feats_anti,
+            is_3state=False,
+            params_summary={
+                "mode": "2-State Global Basket (K=3 Assets/State)",
+                "k_assets_per_state": 3,
+                "risk_basket": "TQQQ + UPRO + #1 Global Leader (EFA/EEM/EWJ/GLD)",
+                "def_basket": "Top-3 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_sleeve": "60_20",
+                "rerank_def_days": 5,
+            },
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("basket_global_2state"),
+            regimes_override=res_g1["regimes"],
+            assets_override=res_g1["assets"],
+        )
+
+        res_g2 = gb_suite["basket_global_3state"]
+        s_g2 = build_strategy_payload(
+            "basket_global_3state",
+            "Global All-Weather 3-State [G2: K=4 Assets/State]",
+            "G2 Global 3-State (K=4)",
+            "Global Multi-Asset Basket",
+            "#38BDF8",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            res_g2["eq"],
+            self.tqqq_eq,
+            res_g2["st_arr"],
+            ast_n3,
+            self.asset_names,
+            res_g2["reasons"],
+            self.feats_anti,
+            is_3state=True,
+            params_summary={
+                "mode": "3-State Global All-Weather Basket (K=4 Assets/State)",
+                "k_assets_per_state": 4,
+                "aggr_basket": "62% TQQQ + 16% UPRO + 13% #1 Global + 9% #2 Global",
+                "bal_basket": "45% QLD + 25% SSO + 15% Global + 15% Bond/Staples",
+                "def_basket": "Top-4 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_sleeve": "60_20",
+                "rerank_def_days": 5,
+            },
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("basket_global_3state"),
+            regimes_override=res_g2["regimes"],
+            assets_override=res_g2["assets"],
+        )
+
+        res_g3 = gb_suite["basket_global_ensemble"]
+        s_g3 = build_strategy_payload(
+            "basket_global_ensemble",
+            "Global Combined Basket [G3: 50% G1(K=3) + 50% G2(K=4)]",
+            "G3 Global Combined",
+            "Global Multi-Asset Basket",
+            "#F59E0B",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            res_g3["eq"],
+            self.tqqq_eq,
+            res_g3["st_arr"],
+            ast_n3,
+            self.asset_names,
+            res_g3["reasons"],
+            self.feats_anti,
+            is_3state=True,
+            params_summary={
+                "mode": "50/50 Combined Global Multi-Asset Basket (G1 K=3 + G2 K=4)",
+                "def_sleeve": "60_20",
+                "rerank_def_days": 5,
+            },
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("basket_global_ensemble"),
+            regimes_override=res_g3["regimes"],
+            assets_override=res_g3["assets"],
+        )
+
+        res_k2_2s = gb_suite["basket_k2_2state"]
+        s_k2_2s = build_strategy_payload(
+            "basket_k2_2state",
+            "Global Basket 2-State [K=2 Assets/State]",
+            "G-K2 2-State (K=2)",
+            "Global Multi-Asset Basket",
+            "#34D399",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            res_k2_2s["eq"],
+            self.tqqq_eq,
+            res_k2_2s["st_arr"],
+            ast_n2,
+            self.asset_names,
+            res_k2_2s["reasons"],
+            self.feats_anti,
+            is_3state=False,
+            params_summary={
+                "mode": "2-State Global Basket (K=2 Assets/State)",
+                "k_assets_per_state": 2,
+                "risk_basket": "TQQQ + UPRO / #1 Global Leader (2 Assets)",
+                "def_basket": "Top-2 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_sleeve": "60_20",
+                "rerank_def_days": 5,
+            },
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("basket_k2_2state"),
+            regimes_override=res_k2_2s["regimes"],
+            assets_override=res_k2_2s["assets"],
+        )
+
+        res_k5_3s = gb_suite["basket_k5_3state"]
+        s_k5_3s = build_strategy_payload(
+            "basket_k5_3state",
+            "Global All-Weather 3-State [K=5 Assets/State]",
+            "G-K5 3-State (K=5)",
+            "Global Multi-Asset Basket",
+            "#60A5FA",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            res_k5_3s["eq"],
+            self.tqqq_eq,
+            res_k5_3s["st_arr"],
+            ast_n3,
+            self.asset_names,
+            res_k5_3s["reasons"],
+            self.feats_anti,
+            is_3state=True,
+            params_summary={
+                "mode": "3-State Global All-Weather Basket (K=5 Assets/State)",
+                "k_assets_per_state": 5,
+                "aggr_basket": "58% TQQQ + 15% UPRO + Top-3 Global/Macro (5 Assets)",
+                "bal_basket": "40% QLD + 20% SSO + 15% Global + 15% Bond #1 + 10% Bond #2 (5 Assets)",
+                "def_basket": "Top-5 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_sleeve": "60_20",
+                "rerank_def_days": 5,
+            },
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("basket_k5_3state"),
+            regimes_override=res_k5_3s["regimes"],
+            assets_override=res_k5_3s["assets"],
+        )
+
+        res_k5_ens = gb_suite["basket_k5_ensemble"]
+        s_k5_ens = build_strategy_payload(
+            "basket_k5_ensemble",
+            "Global 50/50 Combined Basket [K=5 Assets/State]",
+            "G-K5 Combined (K=5)",
+            "Global Multi-Asset Basket",
+            "#FBBF24",
+            self.dates,
+            self.all_dates,
+            self.start_idx,
+            res_k5_ens["eq"],
+            self.tqqq_eq,
+            res_k5_ens["st_arr"],
+            ast_n3,
+            self.asset_names,
+            res_k5_ens["reasons"],
+            self.feats_anti,
+            is_3state=True,
+            params_summary={
+                "mode": "50/50 Combined Global Multi-Asset Basket (K=5 Assets/State)",
+                "k_assets_per_state": 5,
+                "def_sleeve": "60_20",
+                "rerank_def_days": 5,
+            },
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
+            precomputed_rob=self.perm_report.get("basket_k5_ensemble"),
+            regimes_override=res_k5_ens["regimes"],
+            assets_override=res_k5_ens["assets"],
+        )
+
         tqqq_dd = compute_drawdown_series(self.tqqq_eq)
         qqq_dd = compute_drawdown_series(self.qqq_eq)
         t_ret, t_cagr, t_mdd, t_sh, t_so, t_cal = compute_metrics_numba(self.tqqq_eq, 0)
         q_ret, q_cagr, q_mdd, q_sh, q_so, q_cal = compute_metrics_numba(self.qqq_eq, 0)
 
+        sleeve_eq: Dict[str, List[float]] = {}
+        all_sleeve_tickers = list(dict.fromkeys(list(GLOBAL_BASKET_ASSETS) + list(self.asset_names) + ["QQQ", "SPY"]))
+        for ticker in all_sleeve_tickers:
+            if ticker in self.px_c.columns:
+                c_series = self.px_c[ticker].values[self.loc0 :]
+                o_base = float(self.px_o[ticker].values[self.loc0])
+                if o_base <= 0:
+                    o_base = float(c_series[0]) if len(c_series) > 0 and c_series[0] > 0 else 1.0
+                sleeve_eq[ticker] = [round(float(x / o_base), 4) for x in c_series]
+
         return {
             "dates": self.dates,
+            "sleeve_eq": sleeve_eq,
             "data_status": {
                 "latest_date": self.dates[-1] if self.dates else None,
                 "first_date": self.dates[0] if self.dates else None,
@@ -905,7 +1362,7 @@ class DashboardEngine:
                     },
                 },
             },
-            "strategies": [s_p1, s_p2, s_p3, s_rsi, s_mac, s_allw, s_3o, s_3m],
+            "strategies": [s_g3, s_g2, s_g1, s_k2_2s, s_k5_3s, s_k5_ens, s_e2, s_e4, s_n2, s_n3, s_p1, s_p2, s_p3, s_bbw, s_rsi, s_mac, s_allw, s_3o, s_3m],
         }
 
     def run_custom_2state(self, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -917,6 +1374,8 @@ class DashboardEngine:
         exit_spy50 = float(params.get("exit_spy50", -1.5))
         use_flight = bool(params.get("use_flight_safety_exit", False) or str(params.get("use_flight_safety_exit", "")).lower() in ("true", "1", "yes"))
         exit_flight = float(params.get("exit_flight_safety", 4.5))
+        bull_rvol_buf = float(params.get("bull_rvol_buf", 0.0))
+        bull_spy_thr = float(params.get("bull_spy_thr", 4.0 if bull_rvol_buf > 0.0 else 99.0))
 
         cfg = {
             "exit_rvol": float(params.get("exit_rvol", 24.0)),
@@ -926,8 +1385,8 @@ class DashboardEngine:
             "exit_credit": float(params.get("exit_credit", -4.0)),
             "use_donchian_exit": bool(params.get("use_donchian_exit", True)),
             "donchian_rvol_ge": float(params.get("donchian_rvol_ge", 16.0)),
-            "bull_spy_thr": float(params.get("bull_spy_thr", 99.0)),
-            "bull_rvol_buf": float(params.get("bull_rvol_buf", 0.0)),
+            "bull_spy_thr": bull_spy_thr,
+            "bull_rvol_buf": bull_rvol_buf,
             "bull_vr_buf": float(params.get("bull_vr_buf", 0.0)),
             "use_spy50_exit": use_spy50,
             "exit_spy50": exit_spy50,
@@ -947,12 +1406,24 @@ class DashboardEngine:
             "rerank_def_days": rerank,
         }
         def_pick = self.def_pick_60_20 if rerank == 5 else self.def_pick_63_21
-        eq, st_arr, ast_arr, reasons = self._run_2state_with_reasons(cfg, def_pick, self.feats_50)
+        vr60_thr = float(params.get("vr60_thr", 99.0))
+        if vr60_thr < 50.0:
+            cfg["vr60_thr"] = vr60_thr
+            cfg["interm_vr60_thr"] = float(params.get("interm_vr60_thr", 99.0))
+            cfg["use_lowvol_donch"] = bool(params.get("use_lowvol_donch", False))
+            cfg["use_qld_step"] = bool(params.get("use_qld_step", False))
+            eq, st_arr, ast_arr, _, reasons = run_single_anti_overfit(
+                self.feats_anti, def_pick, self.close_mat, self.open_mat, self.asset_names, cfg
+            )
+            feats_used = self.feats_anti
+        else:
+            eq, st_arr, ast_arr, reasons = self._run_2state_with_reasons(cfg, def_pick, self.feats_50)
+            feats_used = self.feats_50
         return build_strategy_payload(
             "2state_custom",
-            "2-State Live Custom Lab (TQQQ ↔ DEF)",
-            "2-State Custom",
-            "2-State Live Lab",
+            "Live Custom Lab Strategy",
+            "Custom Lab",
+            "Live Lab",
             "#F43F5E",
             self.dates,
             self.all_dates,
@@ -963,8 +1434,8 @@ class DashboardEngine:
             ast_arr,
             self.asset_names,
             reasons,
-            self.feats_50,
-            is_3state=False,
+            feats_used,
+            is_3state=bool(cfg.get("use_qld_step", False)),
             params_summary=cfg,
             def_pick_arr=def_pick,
             close_mat=self.close_mat,

@@ -6,63 +6,179 @@
     TQQQ: "#10B981",
     QLD: "#F59E0B",
     DEF: "#38BDF8",
+    SPLIT: "#818CF8",
   };
 
   const DEF_SLEEVE_COLORS = {
     TLT: { base: "#38BDF8", alt: "#0284C7", border: "#7DD3FC", text: "#041C32", name: "20+ Year Treasuries" },
+    IEF: { base: "#60A5FA", alt: "#2563EB", border: "#93C5FD", text: "#081C3A", name: "7–10 Year Treasuries" },
     GLD: { base: "#FBBF24", alt: "#D97706", border: "#FDE68A", text: "#3E2602", name: "Gold Trust" },
     XLU: { base: "#2DD4BF", alt: "#0D9488", border: "#99F6E4", text: "#042F2E", name: "Utilities Sector" },
+    XLP: { base: "#34D399", alt: "#059669", border: "#A7F3D0", text: "#032B21", name: "Consumer Staples" },
     XLE: { base: "#FB923C", alt: "#EA580C", border: "#FED7AA", text: "#431407", name: "Energy Sector" },
     BIL: { base: "#A5B4FC", alt: "#6366F1", border: "#C7D2FE", text: "#1E1B4B", name: "1-3 Mo T-Bills Cash" },
     DEFAULT: { base: "#38BDF8", alt: "#0284C7", border: "#7DD3FC", text: "#041C32", name: "Defensive Sleeve" },
   };
 
-  function getDefSpec(asset) {
-    return DEF_SLEEVE_COLORS[asset] || DEF_SLEEVE_COLORS.DEFAULT;
+  const SLEEVE_CATALOG = [
+    { asset: "TQQQ", regime: "TQQQ", label: "TQQQ", name: "3x US Nasdaq-100 (Risk-On)", color: "#10B981", isDef: false },
+    { asset: "UPRO", regime: "TQQQ", label: "UPRO", name: "3x US S&P 500 (Risk-On)", color: "#34D399", isDef: false },
+    { asset: "QLD", regime: "QLD", label: "QLD", name: "2x US Nasdaq-100 (Buffer)", color: "#F59E0B", isDef: false },
+    { asset: "SSO", regime: "QLD", label: "SSO", name: "2x US S&P 500 (Buffer)", color: "#FBBF24", isDef: false },
+    { asset: "EFA", regime: "TQQQ", label: "EFA", name: "1x Developed ex-US (EAFE)", color: "#38BDF8", isDef: false },
+    { asset: "EEM", regime: "TQQQ", label: "EEM", name: "1x Emerging Markets", color: "#FB923C", isDef: false },
+    { asset: "EWJ", regime: "TQQQ", label: "EWJ", name: "1x MSCI Japan", color: "#F472B6", isDef: false },
+    { asset: "TLT", regime: "DEF", label: "DEF·TLT", name: "20+ Yr US Treasury Bond", color: "#38BDF8", isDef: true },
+    { asset: "IEF", regime: "DEF", label: "DEF·IEF", name: "7–10 Yr US Treasury Bond", color: "#60A5FA", isDef: true },
+    { asset: "GLD", regime: "DEF", label: "DEF·GLD", name: "SPDR Gold Trust", color: "#FBBF24", isDef: true },
+    { asset: "XLU", regime: "DEF", label: "DEF·XLU", name: "Utilities Select Sector", color: "#2DD4BF", isDef: true },
+    { asset: "XLP", regime: "DEF", label: "DEF·XLP", name: "Consumer Staples Sector", color: "#34D399", isDef: true },
+    { asset: "XLE", regime: "DEF", label: "DEF·XLE", name: "Energy Select Sector", color: "#FB923C", isDef: true },
+    { asset: "BIL", regime: "DEF", label: "DEF·BIL", name: "1–3 Mo T-Bills (Cash)", color: "#A5B4FC", isDef: true },
+  ];
+
+  function parseHoldingConstituents(rawStr, fallbackReg = "DEF") {
+    const s = rawStr ? String(rawStr).trim() : "";
+    if (!s) {
+      const defTicker = fallbackReg === "TQQQ" ? "TQQQ" : (fallbackReg === "QLD" ? "QLD" : "BIL");
+      return [{ asset: defTicker, weight: 1.0, pct: 100 }];
+    }
+    const parts = s.split(/\s*[+/]\s*/).filter(Boolean);
+    if (parts.length === 0) {
+      return [{ asset: s, weight: 1.0, pct: 100 }];
+    }
+    const parsed = [];
+    let hasExplicitPct = false;
+    parts.forEach((part) => {
+      const m = part.match(/^(?:(\d+(?:\.\d+)?)%\s*)?([A-Z0-9]+)$/i);
+      if (m) {
+        const pctVal = m[1] !== undefined ? parseFloat(m[1]) : null;
+        if (pctVal !== null) hasExplicitPct = true;
+        parsed.push({
+          asset: m[2].toUpperCase(),
+          pct: pctVal,
+        });
+      } else {
+        const clean = part.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+        if (clean) {
+          parsed.push({ asset: clean, pct: null });
+        }
+      }
+    });
+    if (parsed.length === 0) {
+      return [{ asset: s, weight: 1.0, pct: 100 }];
+    }
+    if (hasExplicitPct) {
+      const sumPct = parsed.reduce((acc, item) => acc + (item.pct !== null ? item.pct : 0), 0) || 100.0;
+      return parsed.map((item) => {
+        const p = item.pct !== null ? item.pct : (100.0 / parsed.length);
+        return {
+          asset: item.asset,
+          pct: Math.round(p),
+          weight: p / sumPct,
+        };
+      });
+    }
+    const eqW = 1.0 / parsed.length;
+    const eqPct = Math.round(100.0 / parsed.length);
+    return parsed.map((item) => ({
+      asset: item.asset,
+      pct: eqPct,
+      weight: eqW,
+    }));
   }
 
-  function getPillMarkup(reg, ast) {
+  function getDefSpec(asset) {
+    const legs = parseHoldingConstituents(asset, "DEF");
+    const first = legs.length ? legs[0].asset : "";
+    return DEF_SLEEVE_COLORS[first] || DEF_SLEEVE_COLORS[asset] || DEF_SLEEVE_COLORS.DEFAULT;
+  }
+
+  function getPillMarkup(reg, ast, opts = {}) {
+    const rawStr = ast ? String(ast).trim() : "";
+    const legs = parseHoldingConstituents(rawStr, reg);
+    const isMulti = legs.length > 1;
+    const firstLeg = legs.length ? legs[0].asset : "";
+    const resolvedAsset = firstLeg || (reg === "TQQQ" ? "TQQQ" : (reg === "QLD" ? "QLD" : "BIL"));
+    const isSel = typeof state !== "undefined" && Boolean(
+      state.selectedSleeveAsset && (
+        state.selectedSleeveAsset === resolvedAsset ||
+        legs.some((l) => l.asset === state.selectedSleeveAsset)
+      )
+    );
+    const selCls = isSel ? " sleeve-pill-selected" : "";
+    const fullMultiStr = isMulti
+      ? legs.map((l) => `${l.pct}% ${l.asset}`).join(" + ")
+      : resolvedAsset;
+    const compactMultiStr = isMulti
+      ? legs.map((l) => `${l.pct}%${l.asset}`).join("+")
+      : resolvedAsset;
+    const displayMulti = opts.compact ? compactMultiStr : fullMultiStr;
+    const commonAttrs = `data-sleeve-asset="${resolvedAsset}" data-sleeve-basket="${fullMultiStr}" data-sleeve-regime="${reg}" title="Holding: ${fullMultiStr} · Click to compare % performance across all active sleeves"`;
     if (reg === "TQQQ") {
-      return `<span class="ribbon-live-pill pill-tqqq">TQQQ</span>`;
+      const lbl = isMulti ? displayMulti : resolvedAsset;
+      return `<span class="ribbon-live-pill pill-tqqq clickable-sleeve-pill${selCls}" ${commonAttrs}>${lbl}</span>`;
     }
     if (reg === "QLD") {
-      return `<span class="ribbon-live-pill pill-qld">QLD</span>`;
+      const lbl = isMulti ? (opts.compact ? displayMulti : `BAL · ${displayMulti}`) : resolvedAsset;
+      return `<span class="ribbon-live-pill pill-qld clickable-sleeve-pill${selCls}" ${commonAttrs}>${lbl}</span>`;
     }
-    const spec = getDefSpec(ast);
-    const label = ast ? `DEF·${ast}` : "DEF";
-    return `<span class="ribbon-live-pill pill-def" style="color:${spec.base};background:${spec.base}18;border:1px solid ${spec.base}45">${label}</span>`;
+    if (reg === "SPLIT") {
+      const lbl = isMulti ? (opts.compact ? displayMulti : `MIX · ${displayMulti}`) : "SPLIT";
+      return `<span class="ribbon-live-pill pill-split clickable-sleeve-pill${selCls}" ${commonAttrs}>${lbl}</span>`;
+    }
+    const spec = getDefSpec(firstLeg || ast);
+    const label = isMulti
+      ? (opts.compact ? `DEF·${displayMulti}` : `DEF · ${displayMulti}`)
+      : `DEF·${resolvedAsset}`;
+    return `<span class="ribbon-live-pill pill-def clickable-sleeve-pill${selCls}" ${commonAttrs} style="color:${spec.base};background:${spec.base}18;border:1px solid ${spec.base}45">${label}</span>`;
   }
 
   const PRESET_CONFIGS = {
     low_dd: {
-      exit_rvol: 24.0, exit_vr: 1.35, exit_spy: -2.5, bull_rvol_buf: 0.0, exit_credit: -4.0,
+      exit_rvol: 24.0, exit_vr: 1.35, exit_spy: -2.5, bull_rvol_buf: 0.0, vr60_thr: 99.0, exit_credit: -4.0,
       entry_rvol: 22.0, entry_vr: 1.30, entry_spy: -2.5, entry_logic_mode: 2,
       donchian_rec_mode: 2, recovery_bounce_pct: 4.0, recovery_timeout_days: 25, rerank_def_days: 0, min_hold_tqqq: 2, min_hold_def: 3,
+      use_rsi_entry: false, use_spy50_exit: false, use_flight_safety_exit: false,
     },
     max_ret: {
-      exit_rvol: 25.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
+      exit_rvol: 25.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, vr60_thr: 99.0, exit_credit: -4.0,
       entry_rvol: 22.0, entry_vr: 1.30, entry_spy: -3.0, entry_logic_mode: 2,
       donchian_rec_mode: 2, recovery_bounce_pct: 4.0, recovery_timeout_days: 25, rerank_def_days: 0, min_hold_tqqq: 2, min_hold_def: 3,
+      use_rsi_entry: false, use_spy50_exit: false, use_flight_safety_exit: false,
     },
     weekly: {
-      exit_rvol: 36.0, exit_vr: 1.45, exit_spy: -3.5, bull_rvol_buf: 0.0, exit_credit: -4.0,
+      exit_rvol: 36.0, exit_vr: 1.45, exit_spy: -3.5, bull_rvol_buf: 0.0, vr60_thr: 99.0, exit_credit: -4.0,
       entry_rvol: 24.0, entry_vr: 1.25, entry_spy: -1.0, entry_logic_mode: 0,
       donchian_rec_mode: 2, recovery_bounce_pct: 3.0, recovery_timeout_days: 25, rerank_def_days: 5, min_hold_tqqq: 1, min_hold_def: 4,
+      use_rsi_entry: false, use_spy50_exit: false, use_flight_safety_exit: false,
+    },
+    bull_buf_weekly: {
+      exit_rvol: 33.0, exit_vr: 1.40, exit_spy: -2.5, bull_rvol_buf: 6.0, vr60_thr: 99.0, exit_credit: -4.0,
+      entry_rvol: 22.0, entry_vr: 1.30, entry_spy: -2.5, entry_logic_mode: 0,
+      donchian_rec_mode: 2, recovery_bounce_pct: 3.0, recovery_timeout_days: 25, rerank_def_days: 5, min_hold_tqqq: 1, min_hold_def: 3,
+      use_rsi_entry: false, use_spy50_exit: false, use_flight_safety_exit: false,
+    },
+    oos_pure: {
+      exit_rvol: 33.0, exit_vr: 1.40, exit_spy: -2.5, bull_rvol_buf: 0.0, vr60_thr: 1.55, exit_credit: -4.0,
+      entry_rvol: 22.0, entry_vr: 1.30, entry_spy: -2.5, entry_logic_mode: 0,
+      donchian_rec_mode: 2, recovery_bounce_pct: 3.0, recovery_timeout_days: 25, rerank_def_days: 5, min_hold_tqqq: 1, min_hold_def: 3,
+      use_rsi_entry: false, use_spy50_exit: false, use_flight_safety_exit: false,
     },
     rsi: {
-      exit_rvol: 32.0, exit_vr: 1.40, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
+      exit_rvol: 32.0, exit_vr: 1.40, exit_spy: -3.0, bull_rvol_buf: 0.0, vr60_thr: 99.0, exit_credit: -4.0,
       entry_rvol: 28.0, entry_vr: 1.25, entry_spy: -2.0, entry_logic_mode: 2,
       donchian_rec_mode: 2, recovery_bounce_pct: 3.5, recovery_timeout_days: 25, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
       use_rsi_entry: true, entry_rsi_min: 36.0, use_spy50_exit: false, exit_spy50: -1.5, use_flight_safety_exit: false, exit_flight_safety: 4.5,
     },
     macro: {
-      exit_rvol: 34.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
+      exit_rvol: 34.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, vr60_thr: 99.0, exit_credit: -4.0,
       entry_rvol: 30.0, entry_vr: 1.25, entry_spy: -2.0, entry_logic_mode: 2,
       donchian_rec_mode: 2, recovery_bounce_pct: 4.0, recovery_timeout_days: 25, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
       use_rsi_entry: false, entry_rsi_min: 35.0, use_spy50_exit: false, exit_spy50: -1.5, use_flight_safety_exit: true, exit_flight_safety: 4.5,
     },
     all_weather: {
-      exit_rvol: 33.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, exit_credit: -4.0,
+      exit_rvol: 33.0, exit_vr: 1.45, exit_spy: -3.0, bull_rvol_buf: 0.0, vr60_thr: 99.0, exit_credit: -4.0,
       entry_rvol: 30.0, entry_vr: 1.25, entry_spy: -2.0, entry_logic_mode: 2,
       donchian_rec_mode: 2, recovery_bounce_pct: 3.5, recovery_timeout_days: 25, rerank_def_days: 21, min_hold_tqqq: 1, min_hold_def: 3,
       use_rsi_entry: true, entry_rsi_min: 36.0, use_spy50_exit: true, exit_spy50: -2.0, use_flight_safety_exit: true, exit_flight_safety: 4.5,
@@ -261,11 +377,17 @@
     });
   }
 
+  const ROSTER_STORAGE_KEY = "regime_workbench_roster_v1";
+
   const state = {
     raw: null,
     strategies: [],
     customStrategy: null,
-    focusKey: "2state_low_dd",
+    visibleStratKeys: null,
+    visibleBenchmarks: { TQQQ: true, QQQ: true },
+    rosterOpen: false,
+    rosterPreset: "all",
+    focusKey: "dual_engine_e2",
     periodKey: "ACTUAL",
     startIdx: 0,
     endIdx: 0,
@@ -277,11 +399,16 @@
     dragStartIdx: null,
     dragCurrentIdx: null,
     highlightedWindow: null, // [startIdx, endIdx]
-    divAKey: "2state_low_dd",
-    divBKey: "3state_orig",
-    ledgerStratKey: "2state_low_dd",
+    divAKey: "dual_engine_e2",
+    divBKey: "3state_synth_qld",
+    ledgerStratKey: "dual_engine_e2",
     ledgerRegimeFilter: "ALL",
     ledgerSearch: "",
+    kpiSort: { col: null, dir: "desc" },
+    showAllDiv: false,
+    showAllLedger: false,
+    selectedSleeveAsset: null,
+    selectedSleeveContext: null,
   };
 
   function getActiveCursorIdx() {
@@ -351,11 +478,32 @@
     let def_days = 0;
 
     if (regimesArr && regimesArr.length > 0) {
+      const assetsArr = arguments[5] || null;
       for (let i = sIdx; i <= eIdx; i++) {
         const reg = regimesArr[i];
-        if (reg === "TQQQ") tqqq_days++;
-        else if (reg === "QLD") qld_days++;
-        else def_days++;
+        const ast = assetsArr ? assetsArr[i] : "";
+        if (reg === "TQQQ") tqqq_days += 1;
+        else if (reg === "QLD") {
+          const legs = parseHoldingConstituents(ast, "QLD");
+          if (legs.length === 2 && legs.some((l) => l.asset === "TQQQ") && legs.some((l) => l.asset === "QLD")) {
+            legs.forEach((l) => {
+              if (l.asset === "TQQQ") tqqq_days += l.weight;
+              else if (l.asset === "QLD") qld_days += l.weight;
+              else def_days += l.weight;
+            });
+          } else {
+            qld_days += 1;
+          }
+        } else if (reg === "SPLIT" && ast) {
+          const legs = parseHoldingConstituents(ast, "SPLIT");
+          legs.forEach((l) => {
+            if (["TQQQ", "UPRO", "EFA", "EEM", "EWJ"].includes(l.asset)) tqqq_days += l.weight;
+            else if (["QLD", "SSO"].includes(l.asset)) qld_days += l.weight;
+            else def_days += l.weight;
+          });
+        } else {
+          def_days += 1;
+        }
 
         if (i > sIdx && regimesArr[i] !== regimesArr[i - 1]) {
           n_transitions++;
@@ -398,7 +546,7 @@
     };
   }
 
-  function getActiveStrategies() {
+  function getAllLoadedStrategies() {
     if (!state.raw) return [];
     const list = [...state.raw.strategies];
     if (state.customStrategy) {
@@ -407,8 +555,285 @@
     return list;
   }
 
+  function getActiveStrategies() {
+    const all = getAllLoadedStrategies();
+    if (state.visibleStratKeys === null || state.visibleStratKeys === undefined) {
+      return all;
+    }
+    return all.filter(
+      (s) => s.key === "2state_custom" || state.visibleStratKeys.has(s.key)
+    );
+  }
+
   function getStrategyByKey(key) {
-    return getActiveStrategies().find((s) => s.key === key) || getActiveStrategies()[0];
+    const active = getActiveStrategies();
+    if (active.length === 0) return null;
+    return active.find((s) => s.key === key) || active[0];
+  }
+
+  function saveRosterPrefs() {
+    try {
+      const payload = {
+        visibleKeys: state.visibleStratKeys ? Array.from(state.visibleStratKeys) : null,
+        benchmarks: state.visibleBenchmarks,
+        preset: state.rosterPreset,
+      };
+      localStorage.setItem(ROSTER_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_err) {
+      // Ignore storage quota or private browsing errors
+    }
+  }
+
+  function ensureActiveSelectionsValid() {
+    const active = getActiveStrategies();
+    const badge = document.getElementById("focusStrategyBadge");
+    if (active.length === 0) {
+      if (badge) {
+        badge.textContent = "Focus Switch Markers: None (Buy & Hold Baseline Mode)";
+      }
+      return;
+    }
+    if (!active.some((s) => s.key === state.focusKey)) {
+      state.focusKey = active[0].key;
+    }
+    if (!active.some((s) => s.key === state.ledgerStratKey)) {
+      state.ledgerStratKey = state.focusKey;
+    }
+    if (!active.some((s) => s.key === state.divAKey)) {
+      state.divAKey = active[0].key;
+    }
+    if (!active.some((s) => s.key === state.divBKey)) {
+      state.divBKey = (active[1] || active[0]).key;
+    }
+    const foc = getStrategyByKey(state.focusKey);
+    if (badge && foc) {
+      badge.textContent = `Focus Switch Markers: ${foc.label}`;
+    }
+  }
+
+  function refreshDashboardViews() {
+    ensureActiveSelectionsValid();
+    populateSelectMenus();
+    renderStrategyRoster();
+    renderKpiMatrix();
+    renderRibbonLabels();
+    renderCursorBlockTable();
+    drawRibbons();
+    drawMainChart();
+    renderDivergenceInspector();
+    renderLedger();
+  }
+
+  function initStrategyRoster() {
+    const all = getAllLoadedStrategies();
+    const knownKeys = new Set(all.map((s) => s.key));
+    let loaded = false;
+    try {
+      const rawPref = localStorage.getItem(ROSTER_STORAGE_KEY);
+      if (rawPref) {
+        const parsed = JSON.parse(rawPref);
+        if (Array.isArray(parsed.visibleKeys)) {
+          const valid = parsed.visibleKeys.filter((k) => knownKeys.has(k));
+          state.visibleStratKeys = new Set(valid);
+          state.rosterPreset = parsed.preset || "custom";
+          loaded = true;
+        }
+        if (parsed.benchmarks && typeof parsed.benchmarks === "object") {
+          state.visibleBenchmarks = {
+            TQQQ: parsed.benchmarks.TQQQ !== false,
+            QQQ: parsed.benchmarks.QQQ !== false,
+          };
+        }
+      }
+    } catch (_err) {
+      // Ignore corrupt localStorage
+    }
+    if (!loaded) {
+      state.visibleStratKeys = new Set(all.map((s) => s.key));
+      state.rosterPreset = "all";
+    }
+    ensureActiveSelectionsValid();
+    renderStrategyRoster();
+  }
+
+  function applyRosterPreset(presetKey) {
+    const all = state.raw ? state.raw.strategies : [];
+    if (presetKey === "tqqq_only") {
+      state.visibleStratKeys = new Set();
+      state.customStrategy = null;
+      const clearBtn = document.getElementById("clearCustomBtn");
+      if (clearBtn) clearBtn.hidden = true;
+      state.visibleBenchmarks = { TQQQ: true, QQQ: false };
+      state.rosterPreset = "tqqq_only";
+      saveRosterPrefs();
+      refreshDashboardViews();
+      return;
+    }
+    const keySets = {
+      all: all.map((s) => s.key),
+      global_basket: ["basket_global_ensemble", "basket_global_3state", "basket_global_2state", "dual_engine_e2", "dual_engine_e4"],
+      anti_overfit: [
+        "basket_global_ensemble", "basket_global_3state", "basket_global_2state",
+        "dual_engine_e2", "dual_engine_e4", "2state_oos_pure_vr60", "3state_synth_qld",
+      ],
+      core: [
+        "basket_global_ensemble", "basket_global_3state", "basket_global_2state",
+        "dual_engine_e2", "dual_engine_e4", "2state_oos_pure_vr60", "3state_synth_qld",
+        "2state_low_dd", "2state_max_ret", "2state_weekly_rot", "2state_bull_buf_weekly", "3state_multi",
+      ],
+      two_state: all.filter((s) => !s.key.startsWith("3state") && !s.key.startsWith("dual_engine") && s.key !== "basket_global_3state" && s.key !== "basket_global_ensemble").map((s) => s.key),
+      three_state: all.filter((s) => s.key.startsWith("3state") || s.key.startsWith("dual_engine") || s.key === "basket_global_3state" || s.key === "basket_global_ensemble").map((s) => s.key),
+    };
+    const picked = (keySets[presetKey] || keySets.all).filter((k) => all.some((s) => s.key === k));
+    state.visibleStratKeys = new Set(picked.length > 0 ? picked : all.map((s) => s.key));
+    if (presetKey === "all") {
+      state.visibleBenchmarks = { TQQQ: true, QQQ: true };
+    }
+    state.rosterPreset = presetKey;
+    saveRosterPrefs();
+    refreshDashboardViews();
+  }
+
+  function renderStrategyRoster() {
+    const badge = document.getElementById("rosterActiveBadge");
+    const grid = document.getElementById("rosterGroupsGrid");
+    const allBase = state.raw ? state.raw.strategies : [];
+    const activeBase = allBase.filter((s) => !state.visibleStratKeys || state.visibleStratKeys.has(s.key));
+    const nBench = (state.visibleBenchmarks.TQQQ ? 1 : 0) + (state.visibleBenchmarks.QQQ ? 1 : 0);
+
+    if (badge) {
+      badge.textContent = `${activeBase.length} / ${allBase.length} Strategies · ${nBench}/2 Bench`;
+    }
+
+    document.querySelectorAll("[data-roster-preset]").forEach((btn) => {
+      const p = btn.getAttribute("data-roster-preset");
+      btn.classList.toggle("active", p === state.rosterPreset);
+    });
+
+    if (!grid || !state.raw) return;
+
+    const groups = new Map();
+    allBase.forEach((s) => {
+      const fam = s.family || "Strategies";
+      if (!groups.has(fam)) groups.set(fam, []);
+      groups.get(fam).push(s);
+    });
+
+    const cardsHtml = [];
+    groups.forEach((items, famName) => {
+      const chips = items
+        .map((s) => {
+          const isChecked = !state.visibleStratKeys || state.visibleStratKeys.has(s.key);
+          const cal = s.metrics ? s.metrics.calmar.toFixed(2) : "—";
+          const cagr = s.metrics ? `${s.metrics.cagr_pct.toFixed(1)}%` : "—";
+          const mdd = s.metrics ? `${s.metrics.max_dd_pct.toFixed(1)}%` : "—";
+          return `
+            <label class="roster-chip ${isChecked ? "is-checked" : ""}" title="${s.label}">
+              <span class="roster-chip-left">
+                <input type="checkbox" class="roster-strat-chk" data-strat-key="${s.key}" ${isChecked ? "checked" : ""} />
+                <span class="roster-chip-dot" style="background:${s.color}"></span>
+                <span class="roster-chip-name">${s.short_label}</span>
+              </span>
+              <span class="roster-chip-meta">${cagr} / ${mdd} · Cal ${cal}</span>
+            </label>
+          `;
+        })
+        .join("");
+
+      const allGroupOn = items.every((s) => !state.visibleStratKeys || state.visibleStratKeys.has(s.key));
+      cardsHtml.push(`
+        <div class="roster-group-card">
+          <div class="roster-group-head">
+            <span>${famName} (${items.length})</span>
+            <button type="button" class="roster-group-toggle-all" data-family="${famName}" data-action="${allGroupOn ? "off" : "on"}">${allGroupOn ? "Hide Group" : "Show Group"}</button>
+          </div>
+          <div class="roster-chip-list">${chips}</div>
+        </div>
+      `);
+    });
+
+    // Passive Benchmarks card
+    const bms = [
+      { key: "TQQQ", label: "B&H TQQQ (3x)", color: "#64748B", meta: "3x Nasdaq-100 Ref" },
+      { key: "QQQ", label: "B&H QQQ (1x)", color: "#38BDF8", meta: "1x Nasdaq-100 Ref" },
+    ];
+    const bmChips = bms
+      .map((b) => {
+        const isOn = Boolean(state.visibleBenchmarks[b.key]);
+        return `
+          <label class="roster-chip ${isOn ? "is-checked" : ""}">
+            <span class="roster-chip-left">
+              <input type="checkbox" class="roster-bench-chk" data-bench-key="${b.key}" ${isOn ? "checked" : ""} />
+              <span class="roster-chip-dot" style="background:${b.color}"></span>
+              <span class="roster-chip-name">${b.label}</span>
+            </span>
+            <span class="roster-chip-meta">${b.meta}</span>
+          </label>
+        `;
+      })
+      .join("");
+    cardsHtml.push(`
+      <div class="roster-group-card">
+        <div class="roster-group-head">
+          <span>Passive Benchmarks (2)</span>
+        </div>
+        <div class="roster-chip-list">${bmChips}</div>
+      </div>
+    `);
+
+    grid.innerHTML = cardsHtml.join("");
+
+    grid.querySelectorAll(".roster-strat-chk").forEach((chk) => {
+      chk.addEventListener("change", (e) => {
+        const key = e.target.getAttribute("data-strat-key");
+        if (!state.visibleStratKeys) {
+          state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+        }
+        if (e.target.checked) {
+          state.visibleStratKeys.add(key);
+        } else {
+          state.visibleStratKeys.delete(key);
+        }
+        state.rosterPreset = state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ
+          ? "tqqq_only"
+          : (state.visibleStratKeys.size === allBase.length ? "all" : "custom");
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    });
+
+    grid.querySelectorAll(".roster-bench-chk").forEach((chk) => {
+      chk.addEventListener("change", (e) => {
+        const bKey = e.target.getAttribute("data-bench-key");
+        state.visibleBenchmarks[bKey] = Boolean(e.target.checked);
+        if (state.visibleStratKeys && state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ) {
+          state.rosterPreset = "tqqq_only";
+        } else if (state.rosterPreset === "tqqq_only") {
+          state.rosterPreset = "custom";
+        }
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    });
+
+    grid.querySelectorAll(".roster-group-toggle-all").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const fam = btn.getAttribute("data-family");
+        const act = btn.getAttribute("data-action");
+        if (!state.visibleStratKeys) {
+          state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+        }
+        const famKeys = allBase.filter((s) => (s.family || "Strategies") === fam).map((s) => s.key);
+        if (act === "on") {
+          famKeys.forEach((k) => state.visibleStratKeys.add(k));
+        } else {
+          famKeys.forEach((k) => state.visibleStratKeys.delete(k));
+        }
+        state.rosterPreset = state.visibleStratKeys.size === 0 ? "tqqq_only" : "custom";
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    });
   }
 
   function setZoomWindow(sIdx, eIdx, activeDenom = null) {
@@ -536,6 +961,41 @@
     setZoomWindow(sIdx, eIdx, state.periodKey === "ALL" ? "MAX" : null);
   }
 
+  const KPI_SORT_DEFAULT_DIR = {
+    label: "asc",
+    holding_state: "asc",
+    switches: "asc",
+    total_return: "desc",
+    final_1k: "desc",
+    cagr: "desc",
+    max_dd: "desc",
+    win_rate: "desc",
+    avg_gain: "desc",
+    avg_loss: "desc",
+    sharpe: "desc",
+    calmar: "desc",
+    pct_tqqq: "desc",
+    cagr_h2: "desc",
+    boot_p5: "desc",
+    stab_ratio: "desc",
+    crisis_alpha: "desc",
+  };
+
+  function updateKpiSortHeaderIndicators() {
+    document.querySelectorAll("#kpiMatrixTable [data-sort-col]").forEach((el) => {
+      const col = el.getAttribute("data-sort-col");
+      const ind = el.querySelector(".sort-ind");
+      el.classList.remove("sort-asc", "sort-desc");
+      if (state.kpiSort && state.kpiSort.col === col) {
+        const cls = state.kpiSort.dir === "asc" ? "sort-asc" : "sort-desc";
+        el.classList.add(cls);
+        if (ind) ind.textContent = state.kpiSort.dir === "asc" ? "▲" : "▼";
+      } else if (ind) {
+        ind.textContent = "↕";
+      }
+    });
+  }
+
   function renderKpiMatrix() {
     const tbody = document.getElementById("kpiMatrixBody");
     if (!tbody || !state.raw) return;
@@ -564,9 +1024,10 @@
       }
     }
 
+    const curIdx = getActiveCursorIdx();
     const strats = getActiveStrategies();
-    const rowsHtml = strats.map((s) => {
-      const m = computeWindowMetrics(s.eq, s.dd, s.regimes, sIdx, eIdx);
+    const rowItems = strats.map((s) => {
+      const m = computeWindowMetrics(s.eq, s.dd, s.regimes, sIdx, eIdx, s.assets);
       const sBlocks = (s.blocks || []).filter((b) => !(b.end_idx < sIdx || b.start_idx > eIdx));
       const bStats = computeBlockStats(sBlocks);
       const tStats = computeBlockStats(sBlocks.filter((b) => b.regime === "TQQQ"));
@@ -577,31 +1038,35 @@
       const ddClass = m.max_dd_pct >= -30.5 ? "pos-val" : "warn-val";
 
       const bootStr = rob.boot_cagr_p5 !== undefined
-        ? `${fmtPct(rob.boot_cagr_p5, 0)} / ${fmtPct(rob.boot_cagr_p50, 0)} <span style="color:var(--text-muted)">(${fmtPct(rob.boot_max_dd_p95_worst, 0)})</span>`
+        ? `${fmtPct(rob.boot_cagr_p5, 0)} / ${fmtPct(rob.boot_cagr_p50, 0)}<div class="sub-block-stat">DD ${fmtPct(rob.boot_max_dd_p95_worst, 0)}</div>`
         : "—";
 
       const stabCls = rob.param_cliff_flag ? "warn-val" : "pos-val";
       const stabStr = rob.stability_ratio !== undefined
-        ? `<span class="${stabCls}">${(rob.stability_ratio * 100).toFixed(0)}%</span> · <span title="Deflated Sharpe Ratio (Multiple Testing)">DSR ${(rob.dsr || 0).toFixed(2)}</span>`
+        ? `<span class="${stabCls}">${(rob.stability_ratio * 100).toFixed(0)}%</span><div class="sub-block-stat" title="Deflated Sharpe Ratio (Multiple Testing)">DSR ${(rob.dsr || 0).toFixed(2)}</div>`
         : "—";
 
       const shuffStr = rob.shuff_p_value !== undefined
         ? `<span class="${rob.shuff_p_value < 0.05 ? 'pos-val' : ''}" title="Target Shuffling Monte Carlo Permutation Test (Aronson 2006)">p=${rob.shuff_p_value.toFixed(3)}</span>`
         : "—";
       const noiseStr = rob.noise_cagr_retention !== undefined
-        ? `<span class="${rob.noise_cagr_retention >= 0.80 ? 'pos-val' : 'warn-val'}" title="Noise & Slippage Retention">${(rob.noise_cagr_retention * 100).toFixed(0)}% ret</span>`
+        ? `<span class="${rob.noise_cagr_retention >= 0.80 ? 'pos-val' : 'warn-val'}" title="Noise & Slippage Retention">${(rob.noise_cagr_retention * 100).toFixed(0)}%</span>`
         : "—";
       const alphaSign = (rob.crisis_alpha || 0) >= 0 ? "+" : "";
       const crisisAlphaStr = rob.crisis_alpha !== undefined
-        ? `<span class="${(rob.crisis_alpha || 0) >= 0 ? 'pos-val' : 'neg-val'}" title="Crisis Alpha vs TQQQ">${alphaSign}${Number(rob.crisis_alpha).toFixed(1)}% α</span>`
+        ? `<span class="${(rob.crisis_alpha || 0) >= 0 ? 'pos-val' : 'neg-val'}" title="Crisis Alpha vs TQQQ">${alphaSign}${Number(rob.crisis_alpha).toFixed(0)}% α</span>`
         : "—";
-      const guardStr = `${shuffStr} · ${noiseStr} · ${crisisAlphaStr}`;
+      const guardStr = `${shuffStr}<div class="sub-block-stat">${noiseStr} · ${crisisAlphaStr}</div>`;
 
       const retSign = m.total_return_pct >= 0 ? "+" : "";
       const retCls = m.total_return_pct >= 0 ? "pos-val" : "neg-val";
       const cagrCls = m.cagr_pct >= 0 ? "pos-val" : "neg-val";
 
-      return `
+      const curReg = s.regimes[curIdx] || "TQQQ";
+      const curAst = (s.assets && s.assets[curIdx]) || curReg;
+      const holdStr = curReg === "TQQQ" ? "TQQQ" : `${curReg}·${curAst}`;
+
+      const html = `
         <tr class="kpi-row ${isFocused ? "focused-row" : ""}" data-strat-key="${s.key}" title="Click to focus ${s.label} switch markers on chart">
           <td>
             <div class="strat-cell-inner">
@@ -609,31 +1074,31 @@
               <span>${s.label}</span>
             </div>
           </td>
-          ${renderHoldingStateHtml(s, getActiveCursorIdx())}
+          ${renderHoldingStateHtml(s, curIdx)}
           <td class="num ${retCls}">${retSign}${m.total_return_pct.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</td>
           <td class="num">${fmtDollar1k(m.final_1k)}</td>
           <td class="num ${cagrCls}">${fmtPct(m.cagr_pct)}</td>
           <td class="num ${ddClass}">${fmtPct(m.max_dd_pct)}</td>
           <td class="num" title="${winTooltip}">
             <strong class="${bStats.winRate >= 50 ? 'pos-val' : 'warn-val'}">${bStats.winRate.toFixed(1)}%</strong>
-            <div class="sub-block-stat">TQQQ ${tStats.winRate.toFixed(0)}% · DEF ${dStats.winRate.toFixed(0)}%</div>
+            <div class="sub-block-stat">3x ${tStats.winRate.toFixed(0)}% · D ${dStats.winRate.toFixed(0)}%</div>
           </td>
           <td class="num" title="Average % Gain of Winning Blocks:\n• All: +${bStats.avgWin.toFixed(2)}%\n• TQQQ: +${tStats.avgWin.toFixed(2)}%\n• DEF: +${dStats.avgWin.toFixed(2)}%">
             <strong class="gain-val">+${bStats.avgWin.toFixed(2)}%</strong>
-            <div class="sub-block-stat">TQQQ +${tStats.avgWin.toFixed(1)}% · DEF +${dStats.avgWin.toFixed(1)}%</div>
+            <div class="sub-block-stat">3x +${tStats.avgWin.toFixed(1)}% · D +${dStats.avgWin.toFixed(1)}%</div>
           </td>
           <td class="num" title="Average % Loss of Losing Blocks:\n• All: ${bStats.avgLoss.toFixed(2)}%\n• TQQQ: ${tStats.avgLoss.toFixed(2)}%\n• DEF: ${dStats.avgLoss.toFixed(2)}%">
             <strong class="loss-val">${bStats.avgLoss.toFixed(2)}%</strong>
-            <div class="sub-block-stat">TQQQ ${tStats.avgLoss.toFixed(1)}% · DEF ${dStats.avgLoss.toFixed(1)}%</div>
+            <div class="sub-block-stat">3x ${tStats.avgLoss.toFixed(1)}% · D ${dStats.avgLoss.toFixed(1)}%</div>
           </td>
           <td class="num">${m.sharpe.toFixed(2)}</td>
           <td class="num">${m.calmar.toFixed(2)}</td>
           <td class="num" title="${m.n_transitions} regime switches in active window (${m.transitions_per_yr}/yr)">
-            ${m.n_transitions} <span style="color:var(--text-muted)">(${m.transitions_per_yr}/yr)</span>
+            <strong>${m.n_transitions}</strong><div class="sub-block-stat">${m.transitions_per_yr}/yr</div>
           </td>
           <td class="num">
             <div class="alloc-bar-inline">
-              <span>${m.pct_tqqq.toFixed(0)}% / ${m.pct_qld.toFixed(0)}% / ${m.pct_def.toFixed(0)}%</span>
+              <span>${m.pct_tqqq.toFixed(0)}/${m.pct_qld.toFixed(0)}/${m.pct_def.toFixed(0)}%</span>
               <span class="alloc-track">
                 <span style="width:${m.pct_tqqq}%;background:var(--state-tqqq)"></span>
                 <span style="width:${m.pct_qld}%;background:var(--state-qld)"></span>
@@ -641,85 +1106,174 @@
               </span>
             </div>
           </td>
-          <td class="num">${fmtPct(m.cagr_h1, 1)} / ${fmtPct(m.cagr_h2, 1)}</td>
+          <td class="num">${fmtPct(m.cagr_h1, 1)}<div class="sub-block-stat">${fmtPct(m.cagr_h2, 1)}</div></td>
           <td class="num">${bootStr}</td>
           <td class="num">${stabStr}</td>
           <td class="num">${guardStr}</td>
         </tr>
       `;
+
+      return {
+        html,
+        sortVals: {
+          label: s.label || s.short_label,
+          holding_state: holdStr,
+          total_return: m.total_return_pct,
+          final_1k: m.final_1k,
+          cagr: m.cagr_pct,
+          max_dd: m.max_dd_pct,
+          win_rate: bStats.count > 0 ? bStats.winRate : null,
+          avg_gain: bStats.wins > 0 ? bStats.avgWin : null,
+          avg_loss: bStats.losses > 0 ? bStats.avgLoss : null,
+          sharpe: m.sharpe,
+          calmar: m.calmar,
+          switches: m.n_transitions,
+          pct_tqqq: m.pct_tqqq,
+          cagr_h2: m.cagr_h2,
+          boot_p5: rob.boot_cagr_p5 !== undefined ? rob.boot_cagr_p5 : null,
+          stab_ratio: rob.stability_ratio !== undefined ? rob.stability_ratio : null,
+          crisis_alpha: rob.crisis_alpha !== undefined ? rob.crisis_alpha : null,
+        },
+      };
     });
 
     // Append TQQQ Buy & Hold Benchmark Row (Computed dynamically for active window)
-    if (state.raw.benchmarks && state.raw.benchmarks.TQQQ) {
+    if (state.visibleBenchmarks.TQQQ && state.raw.benchmarks && state.raw.benchmarks.TQQQ) {
       const bmT = computeWindowMetrics(state.raw.benchmarks.TQQQ.eq, state.raw.benchmarks.TQQQ.dd, null, sIdx, eIdx);
       const retSignT = bmT.total_return_pct >= 0 ? "+" : "";
       const retClsT = bmT.total_return_pct >= 0 ? "pos-val" : "neg-val";
       const cagrClsT = bmT.cagr_pct >= 0 ? "pos-val" : "neg-val";
 
-      rowsHtml.push(`
-        <tr class="kpi-row" data-benchmark="TQQQ">
-          <td>
-            <div class="strat-cell-inner">
-              <span class="strat-dot" style="background:#64748B"></span>
-              <span style="color:var(--text-secondary)">Buy &amp; Hold TQQQ (3x Benchmark)</span>
-            </div>
-          </td>
-          ${renderHoldingStateHtml({ isBenchmark: true, key: "TQQQ" }, getActiveCursorIdx())}
-          <td class="num ${retClsT}">${retSignT}${bmT.total_return_pct.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</td>
-          <td class="num">${fmtDollar1k(bmT.final_1k)}</td>
-          <td class="num ${cagrClsT}">${fmtPct(bmT.cagr_pct)}</td>
-          <td class="num neg-val">${fmtPct(bmT.max_dd_pct)}</td>
-          <td class="num" style="color:var(--text-muted)">100% (1 blk)</td>
-          <td class="num" style="color:var(--text-muted)">—</td>
-          <td class="num" style="color:var(--text-muted)">—</td>
-          <td class="num">${bmT.sharpe.toFixed(2)}</td>
-          <td class="num">${bmT.calmar.toFixed(2)}</td>
-          <td class="num">0 <span style="color:var(--text-muted)">(0.0/yr)</span></td>
-          <td class="num">100% / 0% / 0%</td>
-          <td class="num">${fmtPct(bmT.cagr_h1, 1)} / ${fmtPct(bmT.cagr_h2, 1)}</td>
-          <td class="num" style="color:var(--text-muted)">Benchmark Ref</td>
-          <td class="num" style="color:var(--text-muted)">N/A</td>
-          <td class="num" style="color:var(--text-muted)">Benchmark Ref</td>
-        </tr>
-      `);
+      rowItems.push({
+        html: `
+          <tr class="kpi-row" data-benchmark="TQQQ">
+            <td>
+              <div class="strat-cell-inner">
+                <span class="strat-dot" style="background:#64748B"></span>
+                <span style="color:var(--text-secondary)">Buy &amp; Hold TQQQ (3x Benchmark)</span>
+              </div>
+            </td>
+            ${renderHoldingStateHtml({ isBenchmark: true, key: "TQQQ" }, curIdx)}
+            <td class="num ${retClsT}">${retSignT}${bmT.total_return_pct.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</td>
+            <td class="num">${fmtDollar1k(bmT.final_1k)}</td>
+            <td class="num ${cagrClsT}">${fmtPct(bmT.cagr_pct)}</td>
+            <td class="num neg-val">${fmtPct(bmT.max_dd_pct)}</td>
+            <td class="num" style="color:var(--text-muted)">100% (1 blk)</td>
+            <td class="num" style="color:var(--text-muted)">—</td>
+            <td class="num" style="color:var(--text-muted)">—</td>
+            <td class="num">${bmT.sharpe.toFixed(2)}</td>
+            <td class="num">${bmT.calmar.toFixed(2)}</td>
+            <td class="num">0<div class="sub-block-stat">0.0/yr</div></td>
+            <td class="num">100/0/0%</td>
+            <td class="num">${fmtPct(bmT.cagr_h1, 1)}<div class="sub-block-stat">${fmtPct(bmT.cagr_h2, 1)}</div></td>
+            <td class="num" style="color:var(--text-muted)">Ref</td>
+            <td class="num" style="color:var(--text-muted)">N/A</td>
+            <td class="num" style="color:var(--text-muted)">Ref</td>
+          </tr>
+        `,
+        sortVals: {
+          label: "Buy & Hold TQQQ (3x Benchmark)",
+          holding_state: "TQQQ",
+          total_return: bmT.total_return_pct,
+          final_1k: bmT.final_1k,
+          cagr: bmT.cagr_pct,
+          max_dd: bmT.max_dd_pct,
+          win_rate: null,
+          avg_gain: null,
+          avg_loss: null,
+          sharpe: bmT.sharpe,
+          calmar: bmT.calmar,
+          switches: 0,
+          pct_tqqq: 100.0,
+          cagr_h2: bmT.cagr_h2,
+          boot_p5: null,
+          stab_ratio: null,
+          crisis_alpha: null,
+        },
+      });
     }
 
     // Append QQQ Buy & Hold Benchmark Row (Computed dynamically for active window)
-    if (state.raw.benchmarks && state.raw.benchmarks.QQQ) {
+    if (state.visibleBenchmarks.QQQ && state.raw.benchmarks && state.raw.benchmarks.QQQ) {
       const bmQ = computeWindowMetrics(state.raw.benchmarks.QQQ.eq, state.raw.benchmarks.QQQ.dd, null, sIdx, eIdx);
       const retSignQ = bmQ.total_return_pct >= 0 ? "+" : "";
       const retClsQ = bmQ.total_return_pct >= 0 ? "pos-val" : "neg-val";
       const cagrClsQ = bmQ.cagr_pct >= 0 ? "pos-val" : "neg-val";
 
-      rowsHtml.push(`
-        <tr class="kpi-row" data-benchmark="QQQ">
-          <td>
-            <div class="strat-cell-inner">
-              <span class="strat-dot" style="background:#38BDF8;border:1px dashed #38BDF8"></span>
-              <span style="color:var(--text-secondary)">Buy &amp; Hold QQQ (1x Benchmark)</span>
-            </div>
-          </td>
-          ${renderHoldingStateHtml({ isBenchmark: true, key: "QQQ" }, getActiveCursorIdx())}
-          <td class="num ${retClsQ}">${retSignQ}${bmQ.total_return_pct.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</td>
-          <td class="num">${fmtDollar1k(bmQ.final_1k)}</td>
-          <td class="num ${cagrClsQ}">${fmtPct(bmQ.cagr_pct)}</td>
-          <td class="num neg-val">${fmtPct(bmQ.max_dd_pct)}</td>
-          <td class="num" style="color:var(--text-muted)">100% (1 blk)</td>
-          <td class="num" style="color:var(--text-muted)">—</td>
-          <td class="num" style="color:var(--text-muted)">—</td>
-          <td class="num">${bmQ.sharpe.toFixed(2)}</td>
-          <td class="num">${bmQ.calmar.toFixed(2)}</td>
-          <td class="num">0 <span style="color:var(--text-muted)">(0.0/yr)</span></td>
-          <td class="num" style="color:var(--text-muted)">100% QQQ (1x)</td>
-          <td class="num">${fmtPct(bmQ.cagr_h1, 1)} / ${fmtPct(bmQ.cagr_h2, 1)}</td>
-          <td class="num" style="color:var(--text-muted)">Benchmark Ref</td>
-          <td class="num" style="color:var(--text-muted)">N/A</td>
-          <td class="num" style="color:var(--text-muted)">Benchmark Ref</td>
-        </tr>
-      `);
+      rowItems.push({
+        html: `
+          <tr class="kpi-row" data-benchmark="QQQ">
+            <td>
+              <div class="strat-cell-inner">
+                <span class="strat-dot" style="background:#38BDF8;border:1px dashed #38BDF8"></span>
+                <span style="color:var(--text-secondary)">Buy &amp; Hold QQQ (1x Benchmark)</span>
+              </div>
+            </td>
+            ${renderHoldingStateHtml({ isBenchmark: true, key: "QQQ" }, curIdx)}
+            <td class="num ${retClsQ}">${retSignQ}${bmQ.total_return_pct.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</td>
+            <td class="num">${fmtDollar1k(bmQ.final_1k)}</td>
+            <td class="num ${cagrClsQ}">${fmtPct(bmQ.cagr_pct)}</td>
+            <td class="num neg-val">${fmtPct(bmQ.max_dd_pct)}</td>
+            <td class="num" style="color:var(--text-muted)">100% (1 blk)</td>
+            <td class="num" style="color:var(--text-muted)">—</td>
+            <td class="num" style="color:var(--text-muted)">—</td>
+            <td class="num">${bmQ.sharpe.toFixed(2)}</td>
+            <td class="num">${bmQ.calmar.toFixed(2)}</td>
+            <td class="num">0<div class="sub-block-stat">0.0/yr</div></td>
+            <td class="num" style="color:var(--text-muted)">100% QQQ</td>
+            <td class="num">${fmtPct(bmQ.cagr_h1, 1)}<div class="sub-block-stat">${fmtPct(bmQ.cagr_h2, 1)}</div></td>
+            <td class="num" style="color:var(--text-muted)">Ref</td>
+            <td class="num" style="color:var(--text-muted)">N/A</td>
+            <td class="num" style="color:var(--text-muted)">Ref</td>
+          </tr>
+        `,
+        sortVals: {
+          label: "Buy & Hold QQQ (1x Benchmark)",
+          holding_state: "QQQ",
+          total_return: bmQ.total_return_pct,
+          final_1k: bmQ.final_1k,
+          cagr: bmQ.cagr_pct,
+          max_dd: bmQ.max_dd_pct,
+          win_rate: null,
+          avg_gain: null,
+          avg_loss: null,
+          sharpe: bmQ.sharpe,
+          calmar: bmQ.calmar,
+          switches: 0,
+          pct_tqqq: null,
+          cagr_h2: bmQ.cagr_h2,
+          boot_p5: null,
+          stab_ratio: null,
+          crisis_alpha: null,
+        },
+      });
     }
 
-    tbody.innerHTML = rowsHtml.join("");
+    if (state.kpiSort && state.kpiSort.col) {
+      const col = state.kpiSort.col;
+      const mult = state.kpiSort.dir === "asc" ? 1 : -1;
+      rowItems.sort((a, b) => {
+        const va = a.sortVals[col];
+        const vb = b.sortVals[col];
+        const aMissing = va === null || va === undefined || (typeof va === "number" && Number.isNaN(va));
+        const bMissing = vb === null || vb === undefined || (typeof vb === "number" && Number.isNaN(vb));
+        if (aMissing && bMissing) return 0;
+        if (aMissing) return 1;
+        if (bMissing) return -1;
+        if (typeof va === "string" && typeof vb === "string") {
+          return va.localeCompare(vb) * mult;
+        }
+        return (va - vb) * mult;
+      });
+    }
+
+    updateKpiSortHeaderIndicators();
+
+    if (rowItems.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="17" class="loading-cell">No strategies or benchmarks selected — use Dashboard Strategy Selector above to pick rows to compare.</td></tr>`;
+    } else {
+      tbody.innerHTML = rowItems.map((r) => r.html).join("");
+    }
 
     tbody.querySelectorAll("tr[data-strat-key]").forEach((tr) => {
       tr.addEventListener("click", () => {
@@ -736,7 +1290,7 @@
     if (!el || !state.raw) return;
     const s = getStrategyByKey(stratKey || state.focusKey);
     if (!s) {
-      el.innerHTML = "";
+      el.innerHTML = `<div style="padding:6px 12px;font-size:11.5px;color:var(--text-muted);">Buy &amp; Hold baseline mode active — expand <strong>Dashboard Strategy Selector</strong> above to re-add or compare active switching strategies.</div>`;
       return;
     }
     const sIdx = state.startIdx !== null && state.startIdx !== undefined ? state.startIdx : 0;
@@ -746,6 +1300,7 @@
     const tStats = computeBlockStats(sBlocks.filter((b) => b.regime === "TQQQ"));
     const dStats = computeBlockStats(sBlocks.filter((b) => b.regime === "DEF"));
     const qStats = computeBlockStats(sBlocks.filter((b) => b.regime === "QLD"));
+    const splitStats = computeBlockStats(sBlocks.filter((b) => b.regime === "SPLIT"));
 
     const d0 = state.raw.dates[sIdx] || "";
     const d1 = state.raw.dates[eIdx] || "";
@@ -784,7 +1339,7 @@
     );
     const dCard = renderSummaryCard(
       "DEF Defensive Sleeve",
-      '<span class="ribbon-live-pill pill-def">DEF (Defensive Sleeve)</span>',
+      '<span class="ribbon-live-pill pill-def">DEF Sleeve</span>',
       dStats
     );
     const qCard = qStats.count > 0 ? renderSummaryCard(
@@ -792,9 +1347,14 @@
       '<span class="ribbon-live-pill pill-qld">QLD (2x Buffer)</span>',
       qStats
     ) : "";
+    const splitCard = splitStats.count > 0 ? renderSummaryCard(
+      "SPLIT 50/50 Hybrid",
+      '<span class="ribbon-live-pill pill-split">50/50 SPLIT</span>',
+      splitStats
+    ) : "";
     const aCard = renderSummaryCard(
       "All Regime Blocks Combined",
-      '<span class="ribbon-live-pill" style="color:#A78BFA;background:#A78BFA18;border:1px solid #A78BFA45">ALL REGIME BLOCKS</span>',
+      '<span class="ribbon-live-pill" style="color:#A78BFA;background:#A78BFA18;border:1px solid #A78BFA45">ALL BLOCKS</span>',
       allStats
     );
 
@@ -811,6 +1371,7 @@
       </div>
       <div class="kpi-block-summary-grid">
         ${tCard}
+        ${splitCard}
         ${dCard}
         ${qCard}
         ${aCard}
@@ -854,6 +1415,10 @@
     }
 
     const strats = getActiveStrategies();
+    if (strats.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" class="loading-cell">No active strategy selected (Buy &amp; Hold TQQQ baseline only)</td></tr>`;
+      return;
+    }
     tbody.innerHTML = strats
       .map((s) => {
         const blk =
@@ -895,6 +1460,10 @@
     const container = document.getElementById("ribbonLabels");
     if (!container || !state.raw) return;
     const strats = getActiveStrategies();
+    if (strats.length === 0) {
+      container.innerHTML = `<div class="ribbon-label-row" style="color:var(--text-muted);font-style:italic">No active strategy ribbons</div>`;
+      return;
+    }
     const idx = getActiveCursorIdx();
     container.innerHTML = strats
       .map((s) => {
@@ -907,7 +1476,7 @@
               <span class="strat-dot" style="background:${s.color}"></span>
               <span>${s.short_label}</span>
             </span>
-            ${getPillMarkup(reg, ast)}
+            ${getPillMarkup(reg, ast, { compact: true })}
           </div>
         `;
       })
@@ -924,7 +1493,7 @@
     if (!canvas || !box || !state.raw) return;
     const strats = getActiveStrategies();
     const rowH = 24;
-    const totalH = strats.length * rowH;
+    const totalH = Math.max(24, strats.length * rowH);
     const cssW = box.clientWidth || 900;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(cssW * dpr);
@@ -934,6 +1503,14 @@
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, totalH);
+    if (strats.length === 0) {
+      ctx.fillStyle = "#64748B";
+      ctx.font = "11px 'IBM Plex Sans', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Buy & Hold Baseline Mode — select a strategy above to view regime ribbons", cssW / 2, totalH / 2);
+      return;
+    }
 
     const sIdx = state.startIdx;
     const eIdx = state.endIdx;
@@ -982,7 +1559,7 @@
       for (let i = sIdx + 1; i <= eIdx + 1; i++) {
         const isEnd = i > eIdx;
         const regChange = !isEnd && s.regimes[i] !== s.regimes[spanStart];
-        const astChange = !isEnd && s.regimes[spanStart] === "DEF" && s.assets && s.assets[i] !== s.assets[spanStart];
+        const astChange = !isEnd && (s.regimes[spanStart] === "DEF" || s.regimes[spanStart] === "SPLIT" || s.regimes[spanStart] === "QLD") && s.assets && s.assets[i] !== s.assets[spanStart];
 
         if (isEnd || regChange || astChange) {
           const x1 = xOf(spanStart);
@@ -993,6 +1570,7 @@
 
           let fillColor = STATE_COLORS[reg] || "#10B981";
           let defSpec = null;
+          const legs = parseHoldingConstituents(ast, reg);
 
           if (reg === "DEF") {
             defSpec = getDefSpec(ast);
@@ -1000,9 +1578,25 @@
             defBlockSeq++;
           }
 
-          ctx.fillStyle = fillColor;
-          ctx.globalAlpha = s.key === state.focusKey ? 0.90 : 0.60;
-          ctx.fillRect(x1, barY, blockW, barH);
+          if (reg === "SPLIT" && legs.length >= 2) {
+            const legColor = (tk) => {
+              if (["TQQQ", "UPRO", "EFA", "EEM", "EWJ"].includes(tk)) return STATE_COLORS.TQQQ;
+              if (["QLD", "SSO"].includes(tk)) return STATE_COLORS.QLD;
+              return getDefSpec(tk).base;
+            };
+            ctx.globalAlpha = s.key === state.focusKey ? 0.90 : 0.62;
+            let curY = barY;
+            legs.forEach((l, li) => {
+              const segH = li === legs.length - 1 ? Math.max(0.5, (barY + barH) - curY) : barH * l.weight;
+              ctx.fillStyle = legColor(l.asset);
+              ctx.fillRect(x1, curY, blockW, segH);
+              curY += segH;
+            });
+          } else {
+            ctx.fillStyle = fillColor;
+            ctx.globalAlpha = s.key === state.focusKey ? 0.90 : 0.60;
+            ctx.fillRect(x1, barY, blockW, barH);
+          }
 
           // If DEF block, draw subtle top & bottom accent borders to define depth
           if (reg === "DEF" && defSpec && blockW >= 4) {
@@ -1026,7 +1620,7 @@
             }
           }
 
-          // If DEF block is wide enough, render asset ticker badge text inside
+          // If DEF block is wide enough, render asset ticker / % badge text inside
           if (reg === "DEF" && blockW >= 20 && defSpec) {
             const fontSz = blockW >= 34 ? 10 : 9;
             ctx.font = `700 ${fontSz}px 'IBM Plex Mono', monospace`;
@@ -1036,7 +1630,17 @@
             ctx.globalAlpha = s.key === state.focusKey ? 0.95 : 0.85;
             const textX = x1 + blockW / 2;
             const textY = barY + barH / 2;
-            ctx.fillText(ast, textX, textY);
+            let barLbl = ast;
+            if (legs.length > 1) {
+              if (blockW >= 120) {
+                barLbl = legs.map((l) => `${l.pct}%${l.asset}`).join("+");
+              } else if (blockW >= 62) {
+                barLbl = legs.slice(0, 2).map((l) => `${l.pct}%${l.asset}`).join("+");
+              } else {
+                barLbl = `${legs[0].pct}%${legs[0].asset}+`;
+              }
+            }
+            ctx.fillText(barLbl, textX, textY);
           }
 
           spanStart = i;
@@ -1227,8 +1831,8 @@
     }
 
     const strats = getActiveStrategies();
-    const tqqqBench = state.raw.benchmarks ? state.raw.benchmarks.TQQQ : null;
-    const qqqBench = state.raw.benchmarks ? state.raw.benchmarks.QQQ : null;
+    const tqqqBench = (state.visibleBenchmarks.TQQQ && state.raw.benchmarks) ? state.raw.benchmarks.TQQQ : null;
+    const qqqBench = (state.visibleBenchmarks.QQQ && state.raw.benchmarks) ? state.raw.benchmarks.QQQ : null;
     const allSeries = [...strats];
     if (tqqqBench) allSeries.push(tqqqBench);
     if (qqqBench) allSeries.push(qqqBench);
@@ -1247,11 +1851,16 @@
         if (v > maxVal) maxVal = v;
       }
     });
-    strats.forEach((s) => {
+    const ddSources = strats.length > 0 ? strats : allSeries;
+    ddSources.forEach((s) => {
       for (let i = sIdx; i <= eIdx; i++) {
         if (s.dd && s.dd[i] < minDD) minDD = s.dd[i];
       }
     });
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+      minVal = state.scaleMode === "log" ? 2.5 : 500;
+      maxVal = state.scaleMode === "log" ? 4.0 : 2500;
+    }
     if (maxVal <= minVal) maxVal = minVal + 1;
 
     const yOfEq = (dollarVal) => {
@@ -1375,6 +1984,16 @@
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
+      if (qqqBench.dd && strats.length === 0) {
+        ctx.beginPath();
+        for (let i = sIdx; i <= eIdx; i++) {
+          const x = xOf(i);
+          const y = yOfDD(qqqBench.dd[i]);
+          if (i === sIdx) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1384,8 +2003,8 @@
       ctx.save();
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = "#64748B";
-      ctx.lineWidth = 1.15;
-      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = strats.length === 0 ? 1.5 : 1.15;
+      ctx.globalAlpha = strats.length === 0 ? 0.92 : 0.75;
       ctx.beginPath();
       for (let i = sIdx; i <= eIdx; i++) {
         const x = xOf(i);
@@ -1394,6 +2013,16 @@
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
+      if (tqqqBench.dd && strats.length === 0) {
+        ctx.beginPath();
+        for (let i = sIdx; i <= eIdx; i++) {
+          const x = xOf(i);
+          const y = yOfDD(tqqqBench.dd[i]);
+          if (i === sIdx) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1630,18 +2259,26 @@
     const selB = document.getElementById("divStratB");
     const selL = document.getElementById("ledgerStratSelect");
 
-    const opts = strats.map((s) => `<option value="${s.key}">${s.short_label}</option>`).join("");
+    const opts = strats.length > 0
+      ? strats.map((s) => `<option value="${s.key}">${s.short_label}</option>`).join("")
+      : `<option value="">None (B&amp;H Only)</option>`;
     if (selA) {
       selA.innerHTML = opts;
-      selA.value = strats.some((s) => s.key === state.divAKey) ? state.divAKey : strats[0].key;
+      if (strats.length > 0) {
+        selA.value = strats.some((s) => s.key === state.divAKey) ? state.divAKey : strats[0].key;
+      }
     }
     if (selB) {
       selB.innerHTML = opts;
-      selB.value = strats.some((s) => s.key === state.divBKey) ? state.divBKey : "3state_orig";
+      if (strats.length > 0) {
+        selB.value = strats.some((s) => s.key === state.divBKey) ? state.divBKey : (strats[1] || strats[0]).key;
+      }
     }
     if (selL) {
       selL.innerHTML = opts;
-      selL.value = strats.some((s) => s.key === state.ledgerStratKey) ? state.ledgerStratKey : state.focusKey;
+      if (strats.length > 0) {
+        selL.value = strats.some((s) => s.key === state.ledgerStratKey) ? state.ledgerStratKey : state.focusKey;
+      }
     }
   }
 
@@ -1649,7 +2286,13 @@
     if (!state.raw) return;
     const sA = getStrategyByKey(state.divAKey);
     const sB = getStrategyByKey(state.divBKey);
-    if (!sA || !sB) return;
+    if (!sA || !sB) {
+      const sumStrip = document.getElementById("divSummaryStrip");
+      const tbody = document.getElementById("divergenceTableBody");
+      if (sumStrip) sumStrip.innerHTML = `<span>Select at least one active strategy to inspect divergence windows.</span>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="loading-cell">No active strategy selected (B&amp;H Baseline Mode).</td></tr>`;
+      return;
+    }
 
     document.getElementById("thHoldA").textContent = `${sA.short_label}`;
     document.getElementById("thHoldB").textContent = `${sB.short_label}`;
@@ -1691,12 +2334,22 @@
     const totalDivDays = episodes.reduce((acc, e) => acc + e.days, 0);
     const winsA = episodes.filter((e) => e.delta > 0).length;
     const sumStrip = document.getElementById("divSummaryStrip");
+    const divLimit = 15;
+    const divHasMore = episodes.length > divLimit;
     if (sumStrip) {
+      const expandBtnHtml = divHasMore
+        ? `<button type="button" class="table-expand-btn" id="toggleShowAllDivBtn">${state.showAllDiv ? `Collapse to Latest ${divLimit}` : `Show All (${episodes.length})`}</button>`
+        : "";
       sumStrip.innerHTML = `
         <span>Divergence Windows: <strong>${episodes.length}</strong></span>
         <span>Sessions Diverged: <strong>${totalDivDays}</strong></span>
         <span>${sA.short_label} Win Rate: <strong class="pos-val">${episodes.length ? Math.round((winsA * 100) / episodes.length) : 0}% (${winsA}/${episodes.length})</strong></span>
+        ${expandBtnHtml}
       `;
+      document.getElementById("toggleShowAllDivBtn")?.addEventListener("click", () => {
+        state.showAllDiv = !state.showAllDiv;
+        renderDivergenceInspector();
+      });
     }
 
     const tbody = document.getElementById("divergenceTableBody");
@@ -1706,9 +2359,9 @@
       return;
     }
 
-    tbody.innerHTML = episodes
-      .slice()
-      .reverse()
+    const divReversed = episodes.slice().reverse();
+    const divShown = state.showAllDiv ? divReversed : divReversed.slice(0, divLimit);
+    tbody.innerHTML = divShown
       .map((ep) => {
         const dCls = ep.delta >= 0 ? "pos-val" : "neg-val";
         return `
@@ -1742,7 +2395,13 @@
   function renderLedger() {
     if (!state.raw) return;
     const strat = getStrategyByKey(state.ledgerStratKey);
-    if (!strat) return;
+    if (!strat) {
+      const sumEl = document.getElementById("ledgerSummaryStrip");
+      const tbody = document.getElementById("ledgerTableBody");
+      if (sumEl) sumEl.innerHTML = `<div style="padding:6px 10px;font-size:11.5px;color:var(--text-muted);">No active strategy selected for trade/block ledger.</div>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="loading-cell">Buy &amp; Hold baseline mode active — select a strategy above to view block transitions.</td></tr>`;
+      return;
+    }
 
     // 1. Identify all blocks within active zoom range
     const inWindowBlocks = (strat.blocks || []).filter(
@@ -1753,10 +2412,14 @@
     const q = state.ledgerSearch.trim().toLowerCase();
     const filtered = inWindowBlocks.filter((b) => {
       if (state.ledgerRegimeFilter === "TQQQ" && b.regime !== "TQQQ") return false;
+      if (state.ledgerRegimeFilter === "SPLIT" && b.regime !== "SPLIT") return false;
       if (state.ledgerRegimeFilter === "DEF" && b.regime !== "DEF") return false;
       if (state.ledgerRegimeFilter === "QLD" && b.regime !== "QLD") return false;
       if (state.ledgerRegimeFilter === "DONCH" && !b.trigger_reason.toLowerCase().includes("donchian")) return false;
-      if (["TLT", "GLD", "XLU", "XLE", "BIL"].includes(state.ledgerRegimeFilter) && (b.regime !== "DEF" || b.asset !== state.ledgerRegimeFilter)) return false;
+      if (["TLT", "GLD", "XLU", "XLE", "BIL"].includes(state.ledgerRegimeFilter)) {
+        const toks = String(b.asset || "").split("/");
+        if (!(b.regime === "DEF" || b.regime === "SPLIT") || !toks.includes(state.ledgerRegimeFilter)) return false;
+      }
       if (q) {
         const hay = `${b.start_date} ${b.end_date} ${b.regime} ${b.asset} ${b.trigger_reason}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -1767,6 +2430,7 @@
     // 3. Compute detailed Win/Loss and Gain/Loss statistics per block type
     const allStats = computeBlockStats(inWindowBlocks);
     const tqqqStats = computeBlockStats(inWindowBlocks.filter((b) => b.regime === "TQQQ"));
+    const splitStats = computeBlockStats(inWindowBlocks.filter((b) => b.regime === "SPLIT"));
     const defStats = computeBlockStats(inWindowBlocks.filter((b) => b.regime === "DEF"));
     const qldStats = computeBlockStats(inWindowBlocks.filter((b) => b.regime === "QLD"));
     const hasQld = qldStats.count > 0;
@@ -1826,7 +2490,7 @@
 
     const defCard = renderStatCard(
       "DEF Defensive Sleeve",
-      '<span class="ribbon-live-pill pill-def">DEF (Defensive Sleeve)</span>',
+      '<span class="ribbon-live-pill pill-def">DEF Sleeve</span>',
       defStats,
       defStats.avgAlpha ? ` · Alpha: <strong class="${defStats.avgAlpha >= 0 ? 'pos-val' : 'neg-val'}">${fmtPct(defStats.avgAlpha, 1, true)}</strong>` : ""
     );
@@ -1837,9 +2501,15 @@
       qldStats
     ) : "";
 
+    const splitCard = splitStats.count > 0 ? renderStatCard(
+      "SPLIT 50/50 Hybrid",
+      '<span class="ribbon-live-pill pill-split">50/50 SPLIT</span>',
+      splitStats
+    ) : "";
+
     const allCard = renderStatCard(
       "All Regime Blocks Combined",
-      '<span class="ribbon-live-pill" style="color:#A78BFA;background:#A78BFA18;border:1px solid #A78BFA45">ALL REGIME BLOCKS</span>',
+      '<span class="ribbon-live-pill" style="color:#A78BFA;background:#A78BFA18;border:1px solid #A78BFA45">ALL BLOCKS</span>',
       allStats
     );
 
@@ -1847,7 +2517,7 @@
       .map((s) => {
         const spec = getDefSpec(s.asset);
         return `
-          <span class="def-pill-stat" title="${spec.name}: ${s.wins}W / ${s.losses}L (${s.winRate.toFixed(1)}% Win), Avg Gain +${s.avgWin.toFixed(2)}%, Avg Loss ${s.avgLoss.toFixed(2)}%, Net ${fmtPct(s.netAvg, 2, true)}">
+          <span class="def-pill-stat clickable-sleeve-pill" data-sleeve-asset="${s.asset}" data-sleeve-regime="DEF" title="Click to compare ${spec.name} (${s.asset}) vs all active sleeves · ${s.wins}W / ${s.losses}L (${s.winRate.toFixed(1)}% Win), Avg Gain +${s.avgWin.toFixed(2)}%, Avg Loss ${s.avgLoss.toFixed(2)}%, Net ${fmtPct(s.netAvg, 2, true)}">
             <span class="ribbon-live-pill pill-def" style="color:${spec.base};background:${spec.base}18;border:1px solid ${spec.base}45">DEF · ${s.asset}</span>
             <span><strong>${s.winRate.toFixed(0)}%W</strong> (${s.wins}/${s.count})</span>
             <span class="gain-val">+${s.avgWin.toFixed(1)}%</span>
@@ -1863,11 +2533,18 @@
       ? `<div style="font-size:11px;color:var(--text-secondary);padding-top:2px;">Showing <strong>${filtered.length}</strong> of ${inWindowBlocks.length} blocks matching filter <em>"${state.ledgerRegimeFilter}${q ? ' · ' + q : ''}"</em> (Filtered Net Avg: <strong class="${computeBlockStats(filtered).netAvg >= 0 ? 'pos-val' : 'neg-val'}">${fmtPct(computeBlockStats(filtered).netAvg, 2, true)}</strong>)</div>`
       : "";
 
+    const ledgerLimit = 15;
+    const ledgerHasMore = filtered.length > ledgerLimit;
+    const expandLedgerHtml = ledgerHasMore
+      ? `<button type="button" class="table-expand-btn" id="toggleShowAllLedgerBtn">${state.showAllLedger ? `Collapse to Latest ${ledgerLimit}` : `Show All Blocks (${filtered.length})`}</button>`
+      : "";
+
     const sumEl = document.getElementById("ledgerSummaryStrip");
     if (sumEl) {
       sumEl.innerHTML = `
         <div class="block-stats-grid">
           ${tqqqCard}
+          ${splitCard}
           ${defCard}
           ${qldCard}
           ${allCard}
@@ -1876,10 +2553,15 @@
           <div class="def-breakdown-strip">
             <span class="def-breakdown-title">Defensive Assets:</span>
             ${defPillsHtml}
+            ${expandLedgerHtml}
           </div>
-        ` : ""}
+        ` : (expandLedgerHtml ? `<div class="def-breakdown-strip">${expandLedgerHtml}</div>` : "")}
         ${filterInfo}
       `;
+      document.getElementById("toggleShowAllLedgerBtn")?.addEventListener("click", () => {
+        state.showAllLedger = !state.showAllLedger;
+        renderLedger();
+      });
     }
 
     const tbody = document.getElementById("ledgerTableBody");
@@ -1889,9 +2571,9 @@
       return;
     }
 
-    tbody.innerHTML = filtered
-      .slice()
-      .reverse()
+    const ledgerReversed = filtered.slice().reverse();
+    const ledgerShown = state.showAllLedger ? ledgerReversed : ledgerReversed.slice(0, ledgerLimit);
+    tbody.innerHTML = ledgerShown
       .map((b) => {
         return `
           <tr data-bstart="${b.start_idx}" data-bend="${b.end_idx}">
@@ -1991,6 +2673,53 @@
       const sel = document.getElementById("regimePresetSelect");
       if (sel) sel.value = "ACTUAL";
       updatePeriodIndices();
+    });
+
+    // Collapsible Strategy Roster Selector
+    const rosterToggleBtn = document.getElementById("toggleRosterBtn");
+    const rosterDrawer = document.getElementById("strategyRosterDrawer");
+    if (rosterToggleBtn && rosterDrawer) {
+      rosterToggleBtn.addEventListener("click", () => {
+        state.rosterOpen = !state.rosterOpen;
+        rosterToggleBtn.setAttribute("aria-expanded", String(state.rosterOpen));
+        if (state.rosterOpen) {
+          rosterDrawer.removeAttribute("hidden");
+        } else {
+          rosterDrawer.setAttribute("hidden", "");
+        }
+      });
+    }
+
+    document.querySelectorAll("[data-roster-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyRosterPreset(btn.getAttribute("data-roster-preset"));
+      });
+    });
+
+    // Sortable KPI Matrix Table Column Headers & Name Sort Button
+    document.querySelectorAll("#kpiMatrixTable [data-sort-col]").forEach((el) => {
+      const handleSort = (e) => {
+        if (e) e.stopPropagation();
+        const col = el.getAttribute("data-sort-col");
+        if (!col) return;
+        const defaultDir = KPI_SORT_DEFAULT_DIR[col] || "desc";
+        if (state.kpiSort.col !== col) {
+          state.kpiSort = { col, dir: defaultDir };
+        } else if (state.kpiSort.dir === defaultDir) {
+          state.kpiSort = { col, dir: defaultDir === "desc" ? "asc" : "desc" };
+        } else {
+          state.kpiSort = { col: null, dir: "desc" };
+        }
+        renderKpiMatrix();
+      };
+      el.addEventListener("click", handleSort);
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          handleSort(e);
+        }
+      });
     });
 
     // Scale mode toolbar
@@ -2101,25 +2830,31 @@
       clearBtn.addEventListener("click", () => {
         state.customStrategy = null;
         clearBtn.hidden = true;
-        state.focusKey = "2state_low_dd";
-        state.divAKey = "2state_low_dd";
-        state.ledgerStratKey = "2state_low_dd";
+        ensureActiveSelectionsValid();
         populateSelectMenus();
-        setFocusStrategy("2state_low_dd");
+        setFocusStrategy(state.focusKey);
         renderDivergenceInspector();
       });
     }
 
-    // Canvas Mouse Wheel: Zoom when Ctrl is held, Pan Left/Right otherwise
+    // Canvas Mouse Wheel: Ctrl+Scroll = Zoom, Shift+Scroll or Horizontal Swipe = Pan; Normal Vertical Scroll = Page Scroll
     const handleCanvasWheel = (e) => {
-      e.preventDefault();
       if (!state.raw) return;
 
+      const isZoom = e.ctrlKey || e.metaKey;
+      const isHorizSwipe = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      const isShiftPan = e.shiftKey;
+
+      if (!isZoom && !isHorizSwipe && !isShiftPan) {
+        // Allow normal vertical mouse-wheel scrolling to navigate the page freely
+        return;
+      }
+
+      e.preventDefault();
       const totalLen = state.raw.dates.length;
       const span = state.endIdx - state.startIdx + 1;
 
-      if (e.ctrlKey || e.metaKey) {
-        // Zoom in/out ONLY when Control (or Cmd on macOS) is held
+      if (isZoom) {
         const center = state.hoverIdx !== null ? state.hoverIdx : Math.floor((state.startIdx + state.endIdx) / 2);
         const factor = e.deltaY < 0 ? 0.72 : 1.38;
         const newSpan = Math.max(5, Math.min(totalLen, Math.round(span * factor)));
@@ -2128,11 +2863,9 @@
         const newEnd = Math.min(totalLen - 1, newStart + newSpan - 1);
         setZoomWindow(newStart, newEnd);
       } else {
-        // Normal wheel scrolling: PAN HORIZONTALLY LEFT AND RIGHT
-        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const delta = isHorizSwipe ? e.deltaX : e.deltaY;
         if (delta === 0) return;
 
-        // Proportional horizontal shift step (~3.5% of visible span, min 2 sessions, max 80)
         const shiftStep = Math.max(2, Math.min(80, Math.round(span * 0.035)));
         const direction = delta > 0 ? 1 : -1;
         const shift = direction * shiftStep;
@@ -2302,16 +3035,619 @@
       });
     });
 
+    // Active Sleeve % Comparison Inspector Modal
+    const sleeveModal = document.getElementById("sleeveCompareModal");
+    const closeSleeveBtn = document.getElementById("closeSleeveModalBtn");
+    const activeSleeveHeader = document.getElementById("activeSleeveHeader");
+
+    function getSleeveEqSeries(asset) {
+      if (!state.raw) return null;
+      if (state.raw.sleeve_eq && state.raw.sleeve_eq[asset]) {
+        return state.raw.sleeve_eq[asset];
+      }
+      if (asset === "TQQQ" && state.raw.benchmarks?.TQQQ?.eq) {
+        return state.raw.benchmarks.TQQQ.eq;
+      }
+      return null;
+    }
+
+    function computePctOverSpan(eqArr, idx0, idx1) {
+      if (!eqArr || eqArr.length === 0) return 0.0;
+      const n = eqArr.length;
+      const c0 = Math.max(0, Math.min(n - 1, idx0));
+      const c1 = Math.max(0, Math.min(n - 1, idx1));
+      const base = eqArr[c0] > 0 ? eqArr[c0] : 1.0;
+      return ((eqArr[c1] / base) - 1.0) * 100.0;
+    }
+
+    function computeMaxDdOverSpan(eqArr, idx0, idx1) {
+      if (!eqArr || eqArr.length === 0) return 0.0;
+      const n = eqArr.length;
+      const c0 = Math.max(0, Math.min(n - 1, idx0));
+      const c1 = Math.max(c0, Math.min(n - 1, idx1));
+      let peak = eqArr[c0] > 0 ? eqArr[c0] : 1.0;
+      let maxDd = 0.0;
+      for (let i = c0; i <= c1; i++) {
+        if (eqArr[i] > peak) peak = eqArr[i];
+        const dd = ((eqArr[i] / peak) - 1.0) * 100.0;
+        if (dd < maxDd) maxDd = dd;
+      }
+      return maxDd;
+    }
+
+    function computeSma50ExtPct(eqArr, idx) {
+      if (!eqArr || eqArr.length === 0) return 0.0;
+      const c1 = Math.max(0, Math.min(eqArr.length - 1, idx));
+      const c0 = Math.max(0, c1 - 49);
+      let sum = 0.0;
+      let cnt = 0;
+      for (let i = c0; i <= c1; i++) {
+        sum += eqArr[i];
+        cnt++;
+      }
+      const sma = cnt > 0 ? sum / cnt : eqArr[c1];
+      return sma > 0 ? ((eqArr[c1] / sma) - 1.0) * 100.0 : 0.0;
+    }
+
+    function syncSelectedSleevePillsInDom() {
+      const selAsset = state.selectedSleeveAsset;
+      document.querySelectorAll(".clickable-sleeve-pill").forEach((el) => {
+        const a = el.getAttribute("data-sleeve-asset");
+        const b = el.getAttribute("data-sleeve-basket") || a;
+        const legs = parseHoldingConstituents(b);
+        el.classList.toggle(
+          "sleeve-pill-selected",
+          Boolean(selAsset && (a === selAsset || legs.some((l) => l.asset === selAsset)))
+        );
+      });
+    }
+
+    function renderSleeveComparisonModalContent() {
+      const bodyEl = document.getElementById("sleeveModalBody");
+      const quickBar = document.getElementById("sleeveModalQuickBar");
+      const headerTags = document.getElementById("sleeveModalHeaderTags");
+      if (!bodyEl || !state.raw) return;
+
+      const ctx = state.selectedSleeveContext || {};
+      const strat = getStrategyByKey(ctx.stratKey || state.focusKey);
+      const evalIdx = ctx.evalIdx !== undefined && ctx.evalIdx !== null ? ctx.evalIdx : getActiveCursorIdx();
+      const dates = state.raw.dates;
+      const nDates = dates.length;
+
+      const blk = (strat.blocks && strat.blocks.find((b) => evalIdx >= b.start_idx && evalIdx <= b.end_idx))
+        || (ctx.bStart !== undefined && strat.blocks && strat.blocks.find((b) => b.start_idx === ctx.bStart))
+        || (strat.blocks && strat.blocks[strat.blocks.length - 1])
+        || { start_idx: state.startIdx, end_idx: state.endIdx, start_date: dates[state.startIdx], end_date: dates[state.endIdx], days: state.endIdx - state.startIdx + 1, regime: "TQQQ", asset: "TQQQ", return_pct: 0, trigger_reason: "Window Span" };
+
+      const bStart = ctx.bStart !== undefined && ctx.bStart !== null ? ctx.bStart : blk.start_idx;
+      const bEnd = ctx.bEnd !== undefined && ctx.bEnd !== null ? ctx.bEnd : blk.end_idx;
+      const baseIdx = Math.max(0, bStart - 1);
+      const entrySigIdx = Math.max(0, bStart - 1);
+
+      const blkLegs = parseHoldingConstituents(blk.asset, blk.regime);
+      const blkHoldingLabel = blkLegs.length > 1
+        ? blkLegs.map((l) => `${l.pct}% ${l.asset}`).join(" + ")
+        : blkLegs[0].asset;
+      const rawCandidate = state.selectedSleeveAsset || blkLegs[0].asset;
+      const parsedCand = parseHoldingConstituents(rawCandidate, blk.regime)[0].asset;
+      const selAsset = SLEEVE_CATALOG.some((item) => item.asset === parsedCand) ? parsedCand : blkLegs[0].asset;
+      state.selectedSleeveAsset = selAsset;
+      const selSpec = SLEEVE_CATALOG.find((item) => item.asset === selAsset) || SLEEVE_CATALOG[0];
+
+      // Determine strategy's defensive lookback parameters
+      const defCfg = strat.params?.def_sleeve || (strat.key.includes("3state") ? "90_30" : (strat.key.includes("weekly") ? "60_20" : "63_21"));
+      const longDays = defCfg === "90_30" ? 90 : (defCfg === "60_20" ? 60 : 63);
+      const shortDays = defCfg === "90_30" ? 30 : (defCfg === "60_20" ? 20 : 21);
+      const extCap = defCfg === "60_20" ? 20.0 : 15.0;
+
+      // Compute metrics for all 7 active sleeves
+      const sleeveRows = SLEEVE_CATALOG.map((item) => {
+        const eq = getSleeveEqSeries(item.asset);
+        const blkRet = computePctOverSpan(eq, baseIdx, bEnd);
+        const blkDd = computeMaxDdOverSpan(eq, bStart, bEnd);
+        const momLong = computePctOverSpan(eq, Math.max(0, entrySigIdx - longDays), entrySigIdx);
+        const momShort = computePctOverSpan(eq, Math.max(0, entrySigIdx - shortDays), entrySigIdx);
+        const ext50 = computeSma50ExtPct(eq, entrySigIdx);
+
+        const curMomLong = computePctOverSpan(eq, Math.max(0, evalIdx - longDays), evalIdx);
+        const curMomShort = computePctOverSpan(eq, Math.max(0, evalIdx - shortDays), evalIdx);
+        const curExt50 = computeSma50ExtPct(eq, evalIdx);
+
+        const ret1M = computePctOverSpan(eq, Math.max(0, evalIdx - 21), evalIdx);
+        const ret3M = computePctOverSpan(eq, Math.max(0, evalIdx - 63), evalIdx);
+        const ret1Y = computePctOverSpan(eq, Math.max(0, evalIdx - 252), evalIdx);
+        const winRet = computePctOverSpan(eq, state.startIdx, state.endIdx);
+
+        const qualifiesDef = item.isDef && item.asset !== "BIL" && momLong > 0.0 && momShort > 0.0 && ext50 <= extCap;
+        const qualifiesDefCur = item.isDef && item.asset !== "BIL" && curMomLong > 0.0 && curMomShort > 0.0 && curExt50 <= extCap;
+        return {
+          ...item,
+          blkRet,
+          blkDd,
+          momLong,
+          momShort,
+          ext50,
+          curMomLong,
+          curMomShort,
+          curExt50,
+          ret1M,
+          ret3M,
+          ret1Y,
+          winRet,
+          qualifiesDef,
+          qualifiesDefCur,
+        };
+      });
+
+      // Rank qualifying defensive ETFs at block entry and at evalIdx
+      const qualDefs = sleeveRows
+        .filter((r) => r.qualifiesDef)
+        .sort((a, b) => b.momLong - a.momLong);
+      const qualDefsCur = sleeveRows
+        .filter((r) => r.qualifiesDefCur)
+        .sort((a, b) => b.curMomLong - a.curMomLong);
+
+      sleeveRows.forEach((r) => {
+        if (!r.isDef) {
+          r.gateBadge = r.asset === "TQQQ"
+            ? '<span class="gate-neutral-pill">3x Risk-On Core</span>'
+            : '<span class="gate-neutral-pill">2x Buffer Core</span>';
+        } else if (r.asset === "BIL") {
+          r.gateBadge = qualDefs.length === 0
+            ? '<span class="gate-pass-pill">#1 Cash Fallback (Active)</span>'
+            : '<span class="gate-neutral-pill">0% Beta Cash Fallback</span>';
+        } else {
+          let entryHtml = "";
+          if (r.qualifiesDef) {
+            const rank = qualDefs.findIndex((q) => q.asset === r.asset) + 1;
+            entryHtml = rank === 1
+              ? `<span class="gate-pass-pill">Entry (${dates[entrySigIdx]}): #1 Rank</span>`
+              : `<span class="gate-pass-pill">Entry (${dates[entrySigIdx]}): #${rank} Pass</span>`;
+          } else {
+            const reasons = [];
+            if (r.momLong <= 0) reasons.push(`${longDays}d≤0%`);
+            if (r.momShort <= 0) reasons.push(`${shortDays}d≤0%`);
+            if (r.ext50 > extCap) reasons.push(`Ext>+${extCap}%`);
+            entryHtml = `<span class="gate-fail-pill">Entry (${dates[entrySigIdx]}): Failed (${reasons.join(", ")})</span>`;
+          }
+
+          let curHtml = "";
+          if (evalIdx > entrySigIdx) {
+            if (r.qualifiesDefCur) {
+              const cRank = qualDefsCur.findIndex((q) => q.asset === r.asset) + 1;
+              curHtml = `<div style="margin-top:3px"><span class="gate-pass-pill">Now (${dates[evalIdx]}): #${cRank} Pass</span></div>`;
+            } else {
+              const cReasons = [];
+              if (r.curMomLong <= 0) cReasons.push(`${longDays}d≤0%`);
+              if (r.curMomShort <= 0) cReasons.push(`${shortDays}d≤0%`);
+              if (r.curExt50 > extCap) cReasons.push(`Ext>+${extCap}%`);
+              curHtml = `<div style="margin-top:3px"><span class="gate-fail-pill">Now (${dates[evalIdx]}): Failed (${cReasons.join(", ")})</span></div>`;
+            }
+          }
+          r.gateBadge = entryHtml + curHtml;
+        }
+      });
+
+      const selectedRow = sleeveRows.find((r) => r.asset === selAsset) || sleeveRows[0];
+      const maxAbsBlkRet = Math.max(1.0, ...sleeveRows.map((r) => Math.abs(r.blkRet)));
+
+      if (headerTags) {
+        headerTags.innerHTML = `
+          <span class="meta-chip">Highlighted Sleeve: <strong>${selSpec.label}</strong></span>
+          <span class="meta-chip">Active Block Holding: <strong>${blkHoldingLabel}</strong></span>
+          <span class="meta-chip">Strategy: <strong>${strat.short_label}</strong></span>
+          <span class="meta-chip">Block: ${dates[bStart]} → ${dates[bEnd]} (${bEnd - bStart + 1}d)</span>
+          <span class="meta-chip">Session: ${dates[evalIdx]}</span>
+        `;
+      }
+
+      if (quickBar) {
+        quickBar.innerHTML = `
+          <span class="sleeve-selector-label">Click Sleeve to Highlight &amp; Compare:</span>
+          ${sleeveRows
+            .map((r) => {
+              const isAct = r.asset === selAsset;
+              const sign = r.blkRet > 0 ? "+" : "";
+              const retCls = r.blkRet >= 0 ? "pos-val" : "neg-val";
+              return `
+                <button type="button" class="sleeve-select-btn ${isAct ? "active" : ""}" data-quick-sleeve="${r.asset}" data-quick-regime="${r.regime}">
+                  <span class="strat-dot" style="background:${r.color}"></span>
+                  <span>${r.label}</span>
+                  <span class="${retCls}">${sign}${r.blkRet.toFixed(2)}%</span>
+                </button>
+              `;
+            })
+            .join("")}
+        `;
+        quickBar.querySelectorAll("button[data-quick-sleeve]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.selectedSleeveAsset = btn.getAttribute("data-quick-sleeve");
+            syncSelectedSleevePillsInDom();
+            renderSleeveComparisonModalContent();
+          });
+        });
+      }
+
+      // Compute Strategy Sleeve Attribution across active zoom window [state.startIdx, state.endIdx]
+      const s0 = state.startIdx;
+      const e0 = state.endIdx;
+      const totalWinDays = Math.max(1, e0 - s0 + 1);
+      const inWinBlocks = (strat.blocks || []).filter((b) => b.end_idx >= s0 && b.start_idx <= e0);
+
+      const attributionRows = SLEEVE_CATALOG.map((item) => {
+        let daysHeld = 0;
+        for (let i = s0; i <= e0; i++) {
+          const r = strat.regimes[i];
+          const a = strat.assets[i];
+          const legs = parseHoldingConstituents(a, r);
+          const matchLeg = legs.find((l) => l.asset === item.asset);
+          if (matchLeg) {
+            daysHeld += matchLeg.weight;
+          }
+        }
+        const allocPct = (daysHeld / totalWinDays) * 100.0;
+        const matchingBlocks = inWinBlocks.filter((b) => {
+          const legs = parseHoldingConstituents(b.asset, b.regime);
+          return legs.some((l) => l.asset === item.asset);
+        });
+        const bStats = computeBlockStats(matchingBlocks);
+        let compMult = 1.0;
+        matchingBlocks.forEach((b) => {
+          compMult *= 1.0 + (b.return_pct || 0) / 100.0;
+        });
+        const compRetPct = (compMult - 1.0) * 100.0;
+
+        return {
+          ...item,
+          daysHeld: Math.round(daysHeld * 10) / 10,
+          allocPct,
+          bStats,
+          compRetPct,
+        };
+      });
+
+      // Cross-strategy comparison at evalIdx
+      const allStrats = getActiveStrategies();
+      const crossStratRowsHtml = allStrats
+        .map((s) => {
+          const curBlk =
+            s.blocks.find((b) => evalIdx >= b.start_idx && evalIdx <= b.end_idx) ||
+            s.blocks[s.blocks.length - 1];
+          const heldLegs = parseHoldingConstituents(curBlk.asset, curBlk.regime);
+          const matchHeldLeg = heldLegs.find((l) => l.asset === selAsset);
+          const isHoldingSelected = Boolean(matchHeldLeg);
+
+          let stratDaysInSelected = 0;
+          for (let i = s0; i <= e0; i++) {
+            const r = s.regimes[i];
+            const a = s.assets[i];
+            const resLegs = parseHoldingConstituents(a, r);
+            const mLeg = resLegs.find((l) => l.asset === selAsset);
+            if (mLeg) {
+              stratDaysInSelected += mLeg.weight;
+            }
+          }
+          stratDaysInSelected = Math.round(stratDaysInSelected * 10) / 10;
+          const stratAllocSelectedPct = (stratDaysInSelected / totalWinDays) * 100.0;
+
+          return `
+            <tr class="${isHoldingSelected ? "selected-sleeve-row" : ""}">
+              <td>
+                <span class="strat-cell-inner">
+                  <span class="strat-dot" style="background:${s.color}"></span>
+                  <strong>${s.short_label}</strong>
+                  ${isHoldingSelected ? `<span class="selected-sleeve-badge">★ HOLDING ${matchHeldLeg.pct}%</span>` : ""}
+                </span>
+              </td>
+              <td>${getPillMarkup(curBlk.regime, curBlk.asset)}</td>
+              <td>${curBlk.start_date} → ${curBlk.end_date} (${curBlk.days}d)</td>
+              <td class="num ${curBlk.return_pct >= 0 ? "pos-val" : "neg-val"}"><strong>${fmtPct(curBlk.return_pct, 2, true)}</strong></td>
+              <td class="num ${curBlk.alpha_vs_tqqq_pct >= 0 ? "pos-val" : "neg-val"}">${fmtPct(curBlk.alpha_vs_tqqq_pct, 2, true)}</td>
+              <td class="num">${stratAllocSelectedPct.toFixed(1)}% <span class="cell-sub">(${stratDaysInSelected}d in ${selSpec.label})</span></td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      bodyEl.innerHTML = `
+        <div class="explainer-section">
+          <div class="explainer-banner">
+            <div class="banner-title">
+              Highlighted Active Sleeve: <strong style="color:${selSpec.color}">${selSpec.label} — ${selSpec.name}</strong>
+              <span class="selected-sleeve-badge">★ SELECTED SLEEVE</span>
+              <span class="meta-chip" style="margin-left:6px">Active Holding: <strong>${blkHoldingLabel}</strong></span>
+            </div>
+            <p class="banner-body">
+              Comparing all 14 active US &amp; Global sleeves during <strong>${strat.label}</strong>'s block from <strong>${dates[bStart]} → ${dates[bEnd]} (${bEnd - bStart + 1} trading days)</strong>.
+              Strategy block return (Next-Open execution): <strong class="${blk.return_pct >= 0 ? "pos-val" : "neg-val"}">${fmtPct(blk.return_pct, 2, true)}</strong> ·
+              Pure <strong>${selSpec.label}</strong> close-to-close span return: <strong class="${selectedRow.blkRet >= 0 ? "pos-val" : "neg-val"}">${fmtPct(selectedRow.blkRet, 2, true)}</strong>
+              (vs TQQQ's <strong>${fmtPct(sleeveRows[0].blkRet, 2, true)}</strong>) · Active zoom window (${dates[s0]} → ${dates[e0]}): <strong class="${selectedRow.winRet >= 0 ? "pos-val" : "neg-val"}">${fmtPct(selectedRow.winRet, 2, true)}</strong>.
+            </p>
+          </div>
+
+          <h3 class="subhead-title">1. Active Block &amp; Multi-Horizon % Return Comparison (${dates[bStart]} → ${dates[bEnd]})</h3>
+          <div class="like-for-like-wrap">
+            <table class="like-for-like-table">
+              <thead>
+                <tr>
+                  <th scope="col">Active Sleeve &amp; Role</th>
+                  <th scope="col" class="sleeve-pct-cell">Block Span % (${dates[bStart]} → ${dates[bEnd]})</th>
+                  <th scope="col" class="num">Selected vs Sleeve (Δ %)</th>
+                  <th scope="col" class="num">Block Max DD %</th>
+                  <th scope="col" class="num">Entry Mom (${longDays}d / ${shortDays}d)</th>
+                  <th scope="col" class="num">Entry 50d Ext %</th>
+                  <th scope="col">3-Gate Selection Status (at Entry)</th>
+                  <th scope="col" class="num">1M / 3M / 1Y Trailing % (at ${dates[evalIdx]})</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sleeveRows
+                  .map((r) => {
+                    const isSel = r.asset === selAsset;
+                    const blkLeg = blkLegs.find((l) => l.asset === r.asset);
+                    const barW = Math.min(100, Math.max(4, Math.round((Math.abs(r.blkRet) / maxAbsBlkRet) * 100)));
+                    const barColor = r.blkRet >= 0 ? "#10B981" : "#F43F5E";
+                    const diffSelectedVsRow = selectedRow.blkRet - r.blkRet;
+                    const diffText = isSel
+                      ? '<span style="color:var(--accent-primary);font-weight:600">0.00% (Baseline)</span>'
+                      : `<span class="${diffSelectedVsRow >= 0 ? "pos-val" : "neg-val"}"><strong>${fmtPct(diffSelectedVsRow, 2, true)}</strong></span>`;
+                    return `
+                      <tr class="${isSel ? "selected-sleeve-row" : ""}" data-modal-sleeve-row="${r.asset}" style="cursor:pointer" title="Click to highlight ${r.label}">
+                        <td>
+                          <div class="strat-name-head">
+                            ${getPillMarkup(r.regime, r.asset)}
+                            <strong>${r.name}</strong>
+                            ${isSel ? '<span class="selected-sleeve-badge">★ SELECTED</span>' : ""}
+                            ${blkLeg ? `<span class="selected-sleeve-badge" style="background:rgba(16,185,129,0.16);border-color:rgba(16,185,129,0.45);color:#34D399">${blkLeg.pct}% IN BLOCK</span>` : ""}
+                          </div>
+                        </td>
+                        <td class="sleeve-pct-cell">
+                          <div class="sleeve-pct-bar-wrap">
+                            <span class="num ${r.blkRet >= 0 ? "pos-val" : "neg-val"}"><strong>${fmtPct(r.blkRet, 2, true)}</strong></span>
+                            <div class="sleeve-pct-bar-track">
+                              <div class="sleeve-pct-bar-fill" style="width:${barW}%;background:${barColor}"></div>
+                            </div>
+                          </div>
+                        </td>
+                        <td class="num">${diffText}</td>
+                        <td class="num ${r.blkDd < -10 ? "neg-val" : ""}">${fmtPct(r.blkDd, 2)}</td>
+                        <td class="num">
+                          <span class="${r.momLong > 0 ? "pos-val" : "neg-val"}">${fmtPct(r.momLong, 1, true)}</span> /
+                          <span class="${r.momShort > 0 ? "pos-val" : "neg-val"}">${fmtPct(r.momShort, 1, true)}</span>
+                        </td>
+                        <td class="num ${r.ext50 > extCap ? "neg-val" : ""}">${fmtPct(r.ext50, 2, true)}</td>
+                        <td>${r.gateBadge}</td>
+                        <td class="num">
+                          <span class="${r.ret1M >= 0 ? "pos-val" : "neg-val"}">${fmtPct(r.ret1M, 1, true)}</span> ·
+                          <span class="${r.ret3M >= 0 ? "pos-val" : "neg-val"}">${fmtPct(r.ret3M, 1, true)}</span> ·
+                          <span class="${r.ret1Y >= 0 ? "pos-val" : "neg-val"}">${fmtPct(r.ret1Y, 1, true)}</span>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="subhead-title" style="margin-top:16px;">2. ${strat.short_label} — Active Sleeve % Allocation &amp; Block Win/Loss Breakdown (${dates[s0]} → ${dates[e0]})</h3>
+          <div class="like-for-like-wrap">
+            <table class="like-for-like-table">
+              <thead>
+                <tr>
+                  <th scope="col">Active Sleeve</th>
+                  <th scope="col" class="sleeve-pct-cell">% Time Allocation (${totalWinDays} Sessions)</th>
+                  <th scope="col" class="num">Blocks (Wins / Losses)</th>
+                  <th scope="col" class="num">Win Rate %</th>
+                  <th scope="col" class="num">Avg Gain %</th>
+                  <th scope="col" class="num">Avg Loss %</th>
+                  <th scope="col" class="num">Net Avg / Block %</th>
+                  <th scope="col" class="num">Compounded Sleeve Return %</th>
+                  <th scope="col" class="num">Avg Alpha vs TQQQ %</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${attributionRows
+                  .map((r) => {
+                    const isSel = r.asset === selAsset;
+                    const bs = r.bStats;
+                    const barW = Math.min(100, Math.max(2, Math.round(r.allocPct)));
+                    return `
+                      <tr class="${isSel ? "selected-sleeve-row" : ""}" data-modal-sleeve-row="${r.asset}" style="cursor:pointer">
+                        <td>
+                          <div class="strat-name-head">
+                            ${getPillMarkup(r.regime, r.asset)}
+                            <strong>${r.name}</strong>
+                            ${isSel ? '<span class="selected-sleeve-badge">★ SELECTED</span>' : ""}
+                          </div>
+                        </td>
+                        <td class="sleeve-pct-cell">
+                          <div class="sleeve-pct-bar-wrap">
+                            <span class="num"><strong>${r.allocPct.toFixed(1)}%</strong> <span style="color:var(--text-muted)">(${r.daysHeld}d)</span></span>
+                            <div class="sleeve-pct-bar-track">
+                              <div class="sleeve-pct-bar-fill" style="width:${barW}%;background:${r.color}"></div>
+                            </div>
+                          </div>
+                        </td>
+                        <td class="num">${bs.count > 0 ? `<strong>${bs.count}</strong> (${bs.wins}W / ${bs.losses}L)` : "0 blocks"}</td>
+                        <td class="num ${bs.winRate >= 50 ? "pos-val" : ""}">${bs.count > 0 ? `${bs.winRate.toFixed(1)}%` : "—"}</td>
+                        <td class="num pos-val">${bs.wins > 0 ? `+${bs.avgWin.toFixed(2)}%` : "—"}</td>
+                        <td class="num neg-val">${bs.losses > 0 ? `${bs.avgLoss.toFixed(2)}%` : "—"}</td>
+                        <td class="num ${bs.netAvg >= 0 ? "pos-val" : "neg-val"}">${bs.count > 0 ? `<strong>${fmtPct(bs.netAvg, 2, true)}</strong>` : "—"}</td>
+                        <td class="num ${r.compRetPct >= 0 ? "pos-val" : "neg-val"}">${bs.count > 0 ? `<strong>${fmtPct(r.compRetPct, 2, true)}</strong>` : "—"}</td>
+                        <td class="num ${bs.avgAlpha >= 0 ? "pos-val" : "neg-val"}">${bs.count > 0 ? fmtPct(bs.avgAlpha, 2, true) : "—"}</td>
+                      </tr>
+                    `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="subhead-title" style="margin-top:16px;">3. Cross-Strategy Active Sleeve Comparison at Session ${dates[evalIdx]}</h3>
+          <div class="like-for-like-wrap">
+            <table class="like-for-like-table">
+              <thead>
+                <tr>
+                  <th scope="col">Strategy Profile</th>
+                  <th scope="col">Active Sleeve Held (at ${dates[evalIdx]})</th>
+                  <th scope="col">Active Block Span</th>
+                  <th scope="col" class="num">Active Block Return %</th>
+                  <th scope="col" class="num">Block vs TQQQ %</th>
+                  <th scope="col" class="num">% Time in ${selSpec.label} (Window)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${crossStratRowsHtml}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      bodyEl.querySelectorAll("tr[data-modal-sleeve-row]").forEach((tr) => {
+        tr.addEventListener("click", () => {
+          state.selectedSleeveAsset = tr.getAttribute("data-modal-sleeve-row");
+          syncSelectedSleevePillsInDom();
+          renderSleeveComparisonModalContent();
+        });
+      });
+    }
+
+    function openSleeveComparisonModal(asset, regime, context = {}) {
+      if (!sleeveModal || !state.raw) return;
+      state.selectedSleeveAsset = asset || "TQQQ";
+      state.selectedSleeveContext = context;
+      syncSelectedSleevePillsInDom();
+      renderSleeveComparisonModalContent();
+      sleeveModal.removeAttribute("hidden");
+      closeSleeveBtn?.focus();
+      document.body.style.overflow = "hidden";
+    }
+
+    function closeSleeveComparisonModal() {
+      if (!sleeveModal) return;
+      sleeveModal.setAttribute("hidden", "");
+      document.body.style.overflow = "";
+    }
+
+    closeSleeveBtn?.addEventListener("click", closeSleeveComparisonModal);
+    sleeveModal?.addEventListener("click", (e) => {
+      if (e.target === sleeveModal) {
+        closeSleeveComparisonModal();
+      }
+    });
+
+    activeSleeveHeader?.addEventListener("click", () => {
+      const foc = getStrategyByKey(state.focusKey);
+      if (!foc) return;
+      const idx = getActiveCursorIdx();
+      const blk = foc.blocks.find((b) => idx >= b.start_idx && idx <= b.end_idx) || foc.blocks[foc.blocks.length - 1];
+      const ast = blk.regime === "TQQQ" ? "TQQQ" : (blk.regime === "QLD" ? "QLD" : (blk.asset || "BIL"));
+      openSleeveComparisonModal(ast, blk.regime, {
+        stratKey: foc.key,
+        bStart: blk.start_idx,
+        bEnd: blk.end_idx,
+        evalIdx: idx,
+      });
+    });
+
+    activeSleeveHeader?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activeSleeveHeader.click();
+      }
+    });
+
+    // Delegated click listener for any active sleeve pill across the workbench
+    document.addEventListener("click", (e) => {
+      const pill = e.target.closest(".clickable-sleeve-pill[data-sleeve-asset]");
+      if (!pill) return;
+      // Ignore clicks inside the modal table rows since they have their own row switcher
+      if (sleeveModal && sleeveModal.contains(pill) && !sleeveModal.hasAttribute("hidden")) {
+        return;
+      }
+      e.stopPropagation();
+      const asset = pill.getAttribute("data-sleeve-asset") || "TQQQ";
+      const regime = pill.getAttribute("data-sleeve-regime") || "TQQQ";
+
+      let stratKey = state.focusKey;
+      let bStart = null;
+      let bEnd = null;
+      let evalIdx = getActiveCursorIdx();
+
+      const cRow = pill.closest("tr[data-cstrat]");
+      if (cRow) {
+        stratKey = cRow.getAttribute("data-cstrat") || stratKey;
+        bStart = Number(cRow.getAttribute("data-cbstart"));
+        bEnd = Number(cRow.getAttribute("data-cbend"));
+      } else {
+        const kRow = pill.closest("tr[data-strat-key]");
+        if (kRow && kRow.getAttribute("data-strat-key") !== "TQQQ" && kRow.getAttribute("data-strat-key") !== "QQQ") {
+          stratKey = kRow.getAttribute("data-strat-key") || stratKey;
+        }
+        const rRow = pill.closest(".ribbon-label-row[data-rkey]");
+        if (rRow) {
+          stratKey = rRow.getAttribute("data-rkey") || stratKey;
+        }
+        const lRow = pill.closest("tr[data-bstart]");
+        if (lRow) {
+          stratKey = state.ledgerStratKey || stratKey;
+          bStart = Number(lRow.getAttribute("data-bstart"));
+          bEnd = Number(lRow.getAttribute("data-bend"));
+          evalIdx = bStart;
+        }
+        const dRow = pill.closest("tr[data-dstart]");
+        if (dRow) {
+          bStart = Number(dRow.getAttribute("data-dstart"));
+          bEnd = Number(dRow.getAttribute("data-dend"));
+          evalIdx = bStart;
+        }
+      }
+
+      openSleeveComparisonModal(asset, regime, {
+        stratKey,
+        bStart,
+        bEnd,
+        evalIdx,
+      });
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && sleeveModal && !sleeveModal.hasAttribute("hidden")) {
+        closeSleeveComparisonModal();
+      }
+    });
+
     window.addEventListener("resize", () => {
       drawRibbons();
       drawMainChart();
     });
   }
 
-  async function init() {
-    bindEvents();
+  function updateRefreshChipTooltip() {
+    const chip = document.getElementById("sampleRangeChip");
+    if (!chip || !state.raw) return;
+    const rm = state.raw.refresh_meta;
+    if (rm && rm.last_refresh_utc) {
+      chip.title = `Auto-refresh active (every ${rm.refresh_interval_hours || 6}h) · Last refreshed: ${rm.last_refresh_utc}${rm.next_refresh_utc ? " · Next: " + rm.next_refresh_utc : ""}`;
+    }
+  }
+
+  async function loadAndRenderTelemetry(isBackgroundSync = false) {
     const res = await fetch("/api/data");
-    state.raw = await res.json();
+    const newData = await res.json();
+    const prevEndIdx = state.endIdx;
+    const prevTotal = state.raw && state.raw.dates ? state.raw.dates.length : 0;
+    const wasAtLatest = !isBackgroundSync || (prevTotal > 0 && prevEndIdx >= prevTotal - 1);
+
+    state.raw = newData;
+    if (!isBackgroundSync) {
+      initStrategyRoster();
+    } else {
+      ensureActiveSelectionsValid();
+      renderStrategyRoster();
+    }
     if (state.raw && state.raw.subperiod_label) {
       const subH = document.getElementById("subperiodCagrHeader");
       if (subH) subH.textContent = state.raw.subperiod_label;
@@ -2319,15 +3655,44 @@
     syncRegimeSelectLabels();
     const regimeSel = document.getElementById("regimePresetSelect");
     if (regimeSel) regimeSel.value = state.periodKey;
-    updatePeriodIndices();
-    populateSelectMenus();
-    renderKpiMatrix();
-    renderRibbonLabels();
-    renderCursorBlockTable();
-    drawRibbons();
-    drawMainChart();
-    renderDivergenceInspector();
-    renderLedger();
+    if (wasAtLatest) {
+      updatePeriodIndices();
+      populateSelectMenus();
+    } else {
+      populateSelectMenus();
+      renderKpiMatrix();
+      renderRibbonLabels();
+      renderCursorBlockTable();
+      drawRibbons();
+      drawMainChart();
+      renderDivergenceInspector();
+      renderLedger();
+    }
+    updateRefreshChipTooltip();
+  }
+
+  async function init() {
+    bindEvents();
+    await loadAndRenderTelemetry(false);
+
+    // Poll /api/status periodically to sync open browser tabs when the server's 6-hour auto-refresh completes
+    setInterval(async () => {
+      try {
+        const res = await fetch("/api/status");
+        if (!res.ok) return;
+        const status = await res.json();
+        const curRefresh = state.raw?.refresh_meta?.last_refresh_utc;
+        const curLatest = state.raw?.dates?.[state.raw.dates.length - 1];
+        if (
+          (status.last_refresh_utc && status.last_refresh_utc !== curRefresh) ||
+          (status.latest_date && status.latest_date !== curLatest)
+        ) {
+          await loadAndRenderTelemetry(true);
+        }
+      } catch (_err) {
+        // Ignore transient network errors during background poll
+      }
+    }, 15 * 60 * 1000);
   }
 
   document.addEventListener("DOMContentLoaded", init);

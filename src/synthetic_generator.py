@@ -254,8 +254,11 @@ def build_extended_market_data(
       - `BIL` (pre-2007-05-30) back-stitched with compounded daily `^IRX` 13-week T-Bill returns.
     Returns `(px_adj, px_open_adj, accuracy_report)`.
     """
-    core_tickers = ["QQQ", "SPY", "HYG", "LQD", "TLT", "GLD", "XLU", "XLE", "TQQQ", "QLD", "BIL"]
-    proxy_tickers = ["^IRX", "VUSTX", "VWESX", "VWEHX", "GC=F", "NEM"]
+    core_tickers = [
+        "QQQ", "SPY", "HYG", "LQD", "TLT", "GLD", "XLU", "XLE", "TQQQ", "QLD", "BIL",
+        "UPRO", "SSO", "EFA", "EEM", "EWJ", "IEF", "XLP",
+    ]
+    proxy_tickers = ["^IRX", "VUSTX", "VWESX", "VWEHX", "GC=F", "NEM", "VGTSX", "VEIEX", "VFITX"]
     all_dl = core_tickers + proxy_tickers
 
     raw = yf.download(all_dl, start=start_date, end=end_date, interval="1d", auto_adjust=False, actions=False, progress=False)
@@ -310,10 +313,27 @@ def build_extended_market_data(
     qld_real_idx = adj["QLD"].dropna().index
     stitched_qld.loc[qld_real_idx, "Open"] = opn_adj.loc[qld_real_idx, "QLD"]
 
+    spy_df = pd.DataFrame({"close": adj["SPY"], "open": opn_adj["SPY"]})
+    syn_upro = generate_synthetic_levered(
+        spy_df, leverage=3.0, expense_ratio=0.0091, price_col="close", open_col="open",
+        risk_free_rate_series=irx_dec, swap_spread=0.0054,
+    )
+    stitched_upro = stitch_real_and_synthetic(syn_upro, adj["UPRO"], syn_col="Synthetic_Price")
+    upro_real_idx = adj["UPRO"].dropna().index
+    stitched_upro.loc[upro_real_idx, "Open"] = opn_adj.loc[upro_real_idx, "UPRO"]
+
+    syn_sso = generate_synthetic_levered(
+        spy_df, leverage=2.0, expense_ratio=0.0089, price_col="close", open_col="open",
+        risk_free_rate_series=irx_dec, swap_spread=0.0060,
+    )
+    stitched_sso = stitch_real_and_synthetic(syn_sso, adj["SSO"], syn_col="Synthetic_Price")
+    sso_real_idx = adj["SSO"].dropna().index
+    stitched_sso.loc[sso_real_idx, "Open"] = opn_adj.loc[sso_real_idx, "SSO"]
+
     px_c_out = pd.DataFrame(index=base_idx, columns=core_tickers, dtype=np.float64)
     px_o_out = pd.DataFrame(index=base_idx, columns=core_tickers, dtype=np.float64)
 
-    for t in ["QQQ", "SPY", "XLU", "XLE"]:
+    for t in ["QQQ", "SPY", "XLU", "XLE", "EWJ", "XLP"]:
         px_c_out[t] = adj[t].ffill().bfill()
         px_o_out[t] = opn_adj[t].ffill().bfill()
 
@@ -321,8 +341,19 @@ def build_extended_market_data(
     px_o_out["TQQQ"] = stitched_tqqq["Open"]
     px_c_out["QLD"] = stitched_qld["Price"]
     px_o_out["QLD"] = stitched_qld["Open"]
+    px_c_out["UPRO"] = stitched_upro["Price"]
+    px_o_out["UPRO"] = stitched_upro["Open"]
+    px_c_out["SSO"] = stitched_sso["Price"]
+    px_o_out["SSO"] = stitched_sso["Open"]
 
-    for etf, proxy in [("TLT", "VUSTX"), ("LQD", "VWESX"), ("HYG", "VWEHX")]:
+    for etf, proxy in [
+        ("TLT", "VUSTX"),
+        ("LQD", "VWESX"),
+        ("HYG", "VWEHX"),
+        ("EFA", "VGTSX"),
+        ("EEM", "VEIEX"),
+        ("IEF", "VFITX"),
+    ]:
         c_s, o_s = _backstitch_series_with_proxy(
             adj[etf], opn_adj[etf], adj[proxy].ffill().bfill(), None
         )
