@@ -1,38 +1,38 @@
 {
-  "timestamp": "2026-11-21T02:10:53.336743+00:00",
-  "latest_market_date": "2026-11-19",
+  "timestamp": "2026-11-24T05:18:18.216201+00:00",
+  "latest_market_date": "2026-11-23",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
   "has_change": false,
-  "action": "MAINTAIN HOLDING: 100% XLU (DEF)",
-  "instruction": "No action required. Keep existing 100% position in XLU.",
+  "action": "MAINTAIN HOLDING: 100% BIL (DEF)",
+  "instruction": "No action required. Keep existing 100% position in BIL.",
   "current_state": {
     "regime": "DEF",
-    "asset": "XLU"
+    "asset": "BIL"
   },
   "next_state": {
     "regime": "DEF",
-    "asset": "XLU",
+    "asset": "BIL",
     "trigger_reason": ""
   },
   "active_block": {
-    "block_id": 256,
-    "start_date": "2026-11-16",
-    "days_active": 4,
-    "return_pct": -2.6,
-    "tqqq_return_pct": -15.03,
-    "alpha_vs_tqqq_pct": 12.43,
-    "trigger_reason": "DEF Sleeve Rotation (TLT -> XLU, 5d Re-Rank)"
+    "block_id": 257,
+    "start_date": "2026-11-23",
+    "days_active": 1,
+    "return_pct": 0.42,
+    "tqqq_return_pct": 19.17,
+    "alpha_vs_tqqq_pct": -18.75,
+    "trigger_reason": "DEF Sleeve Rotation (XLU -> BIL, 5d Re-Rank)"
   },
   "actual_era_stats": {
     "all_blocks": {
-      "count": 150,
-      "wins": 80,
+      "count": 151,
+      "wins": 81,
       "losses": 70,
-      "win_rate": 53.3,
-      "avg_win": 15.07,
-      "avg_loss": -4.02,
-      "payoff": 3.75
+      "win_rate": 53.6,
+      "avg_win": 14.89,
+      "avg_loss": -4.03,
+      "payoff": 3.69
     },
     "tqqq_blocks": {
       "count": 42,
@@ -44,13 +44,13 @@
       "payoff": 4.34
     },
     "def_blocks": {
-      "count": 108,
-      "wins": 53,
+      "count": 109,
+      "wins": 54,
       "losses": 55,
-      "win_rate": 49.1,
-      "avg_win": 3.46,
-      "avg_loss": -2.74,
-      "payoff": 1.26
+      "win_rate": 49.5,
+      "avg_win": 3.41,
+      "avg_loss": -2.75,
+      "payoff": 1.24
     }
   }
 }
