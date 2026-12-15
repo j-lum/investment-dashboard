@@ -1,38 +1,38 @@
 {
-  "timestamp": "2026-12-12T11:01:06.585017+00:00",
-  "latest_market_date": "2026-12-11",
+  "timestamp": "2026-12-15T15:23:41.269555+00:00",
+  "latest_market_date": "2026-12-15",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
   "has_change": false,
-  "action": "MAINTAIN HOLDING: 100% XLU (DEF)",
-  "instruction": "No action required. Keep existing 100% position in XLU.",
+  "action": "MAINTAIN HOLDING: 100% TLT (DEF)",
+  "instruction": "No action required. Keep existing 100% position in TLT.",
   "current_state": {
     "regime": "DEF",
-    "asset": "XLU"
+    "asset": "TLT"
   },
   "next_state": {
     "regime": "DEF",
-    "asset": "XLU",
+    "asset": "TLT",
     "trigger_reason": ""
   },
   "active_block": {
-    "block_id": 258,
-    "start_date": "2026-12-01",
-    "days_active": 9,
-    "return_pct": -4.2,
-    "tqqq_return_pct": -8.83,
-    "alpha_vs_tqqq_pct": 4.64,
-    "trigger_reason": "DEF Sleeve Rotation (BIL -> XLU, 5d Re-Rank)"
+    "block_id": 259,
+    "start_date": "2026-12-15",
+    "days_active": 1,
+    "return_pct": 0.06,
+    "tqqq_return_pct": 1.0,
+    "alpha_vs_tqqq_pct": -0.93,
+    "trigger_reason": "DEF Sleeve Rotation (XLU -> TLT, 5d Re-Rank)"
   },
   "actual_era_stats": {
     "all_blocks": {
-      "count": 152,
-      "wins": 81,
+      "count": 153,
+      "wins": 82,
       "losses": 71,
-      "win_rate": 53.3,
-      "avg_win": 14.89,
-      "avg_loss": -4.04,
-      "payoff": 3.69
+      "win_rate": 53.6,
+      "avg_win": 14.71,
+      "avg_loss": -4.03,
+      "payoff": 3.66
     },
     "tqqq_blocks": {
       "count": 42,
@@ -44,13 +44,13 @@
       "payoff": 4.34
     },
     "def_blocks": {
-      "count": 110,
-      "wins": 54,
+      "count": 111,
+      "wins": 55,
       "losses": 56,
-      "win_rate": 49.1,
-      "avg_win": 3.41,
-      "avg_loss": -2.78,
-      "payoff": 1.23
+      "win_rate": 49.5,
+      "avg_win": 3.35,
+      "avg_loss": -2.77,
+      "payoff": 1.21
     }
   }
 }
