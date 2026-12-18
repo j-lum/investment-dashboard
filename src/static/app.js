@@ -16,6 +16,7 @@
     XLU: { base: "#2DD4BF", alt: "#0D9488", border: "#99F6E4", text: "#042F2E", name: "Utilities Sector" },
     XLP: { base: "#34D399", alt: "#059669", border: "#A7F3D0", text: "#032B21", name: "Consumer Staples" },
     XLE: { base: "#FB923C", alt: "#EA580C", border: "#FED7AA", text: "#431407", name: "Energy Sector" },
+    SGOV: { base: "#5EEAD4", alt: "#0D9488", border: "#99F6E4", text: "#042F2E", name: "0–3 Mo T-Bills Cash (SGOV)" },
     BIL: { base: "#A5B4FC", alt: "#6366F1", border: "#C7D2FE", text: "#1E1B4B", name: "1-3 Mo T-Bills Cash" },
     DEFAULT: { base: "#38BDF8", alt: "#0284C7", border: "#7DD3FC", text: "#041C32", name: "Defensive Sleeve" },
   };
@@ -34,8 +35,242 @@
     { asset: "XLU", regime: "DEF", label: "DEF·XLU", name: "Utilities Select Sector", color: "#2DD4BF", isDef: true },
     { asset: "XLP", regime: "DEF", label: "DEF·XLP", name: "Consumer Staples Sector", color: "#34D399", isDef: true },
     { asset: "XLE", regime: "DEF", label: "DEF·XLE", name: "Energy Select Sector", color: "#FB923C", isDef: true },
+    { asset: "SGOV", regime: "DEF", label: "DEF·SGOV", name: "0–3 Mo T-Bills (SGOV Cash)", color: "#5EEAD4", isDef: true },
     { asset: "BIL", regime: "DEF", label: "DEF·BIL", name: "1–3 Mo T-Bills (Cash)", color: "#A5B4FC", isDef: true },
   ];
+
+  // Plain-English objective, sleeve universe, defense mode, and structure for every strategy
+  const STRATEGY_CATALOG_META = {
+    sgov_e2_dual: {
+      objective: "50/50 ensemble of fast VR-60 2-state and 3-state QLD caution; parks 100% in SGOV T-bills during risk-off with zero defensive churn.",
+      riskOn: "TQQQ / QLD",
+      defense: "100% SGOV Cash (0d Re-Rank)",
+      defenseType: "sgov_cash",
+      structure: "ensemble",
+    },
+    sgov_e4_tail: {
+      objective: "Pairs Max-Return Pure Block (50%) with 3-state QLD caution (50%), exiting solely to SGOV cash to eliminate defensive whipsaw.",
+      riskOn: "TQQQ / QLD",
+      defense: "100% SGOV Cash (0d Re-Rank)",
+      defenseType: "sgov_cash",
+      structure: "ensemble",
+    },
+    sgov_n2_vr60: {
+      objective: "Clean binary TQQQ ↔ SGOV switch using 60-day volatility surge and 50d Donchian exits; zero bull buffer and zero defensive rotation.",
+      riskOn: "100% TQQQ",
+      defense: "100% SGOV Cash (0d Re-Rank)",
+      defenseType: "sgov_cash",
+      structure: "2state",
+    },
+    sgov_n3_qld: {
+      objective: "3-state ladder that steps down to 2x QLD during intermediate pullbacks and holds 100% SGOV cash in full risk-off regimes.",
+      riskOn: "TQQQ ↔ 2x QLD",
+      defense: "100% SGOV Cash (0d Re-Rank)",
+      defenseType: "sgov_cash",
+      structure: "3state",
+    },
+    sgov_global_2state: {
+      objective: "Holds a dynamic 3-asset growth basket (TQQQ + UPRO + top global leader) in risk-on, and parks 100% in SGOV cash in risk-off.",
+      riskOn: "TQQQ + UPRO + Global #1",
+      defense: "100% SGOV Cash (0d Re-Rank)",
+      defenseType: "sgov_cash",
+      structure: "2state",
+    },
+    sgov_clean_antichop: {
+      objective: "Low-turnover 65/35 TQQQ+UPRO / QLD+SSO ladder with 5d min cash hold and QQQ 50d SMA reclaim guard to curb choppy re-entries.",
+      riskOn: "65/35 TQQQ+UPRO / QLD+SSO",
+      defense: "100% SGOV Cash (5d Min Hold)",
+      defenseType: "sgov_cash",
+      structure: "3state",
+    },
+    basket_global_ensemble: {
+      objective: "50/50 blend of G1 (K=3 2-state) and G2 (K=4 3-state) holding multi-asset US/Global growth and inv-vol defensive baskets (with SGOV).",
+      riskOn: "TQQQ + UPRO + Global (EFA/EEM/EWJ/GLD)",
+      defense: "Top-3/4 Inv-Vol (TLT/IEF/GLD/XLU/XLP/XLE/SGOV · 5d)",
+      defenseType: "global_basket",
+      structure: "ensemble",
+    },
+    basket_global_3state: {
+      objective: "3-state multi-asset allocator (K=4): 3x US+Global in calm bull, 2x QLD/SSO + stabilizers (incl. SGOV) in caution, inv-vol defensive basket in stress.",
+      riskOn: "TQQQ/UPRO + Global · Caution: QLD/SSO + Bonds/SGOV",
+      defense: "Top-4 Inv-Vol Basket incl. SGOV (5d Rebalance)",
+      defenseType: "global_basket",
+      structure: "3state",
+    },
+    basket_global_2state: {
+      objective: "2-state multi-asset basket (K=3) rotating between 3x US+Global growth and a top-3 inverse-volatility defensive sleeve (incl. SGOV).",
+      riskOn: "TQQQ + UPRO + Top Global Leader",
+      defense: "Top-3 Inv-Vol Basket incl. SGOV (5d Rebalance)",
+      defenseType: "global_basket",
+      structure: "2state",
+    },
+    basket_k2_2state: {
+      objective: "Concentrated 2-asset-per-state version of G1 pairing TQQQ with UPRO/Global in risk-on and top-2 defensive sleeves (incl. SGOV) in risk-off.",
+      riskOn: "TQQQ + UPRO / Global #1 (K=2)",
+      defense: "Top-2 Inv-Vol Basket incl. SGOV (5d Rebalance)",
+      defenseType: "global_basket",
+      structure: "2state",
+    },
+    basket_k5_3state: {
+      objective: "Broad 5-asset-per-state 3-tier global allocator spreading exposure across US 3x/2x, top-3 global leaders, and top-5 defensive sleeves (incl. SGOV).",
+      riskOn: "TQQQ + UPRO + Top-3 Global (K=5)",
+      defense: "Top-5 Inv-Vol Basket incl. SGOV (5d Rebalance)",
+      defenseType: "global_basket",
+      structure: "3state",
+    },
+    basket_k5_ensemble: {
+      objective: "50/50 ensemble combining 2-state and 3-state K=5 global baskets for maximum cross-asset breadth across every regime (incl. SGOV).",
+      riskOn: "5-Asset Global Growth / Caution Baskets",
+      defense: "Top-5 Inv-Vol Basket incl. SGOV (5d Rebalance)",
+      defenseType: "global_basket",
+      structure: "ensemble",
+    },
+    dual_engine_e2: {
+      objective: "50/50 zero-peeking blend of N2 (VR-60 2-state) and N3 (3-state QLD), rotating weekly into the top defensive sleeve (incl. SGOV).",
+      riskOn: "TQQQ / QLD",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 5d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "ensemble",
+    },
+    dual_engine_e4: {
+      objective: "Tail-risk ensemble pairing B2 Max-Return Pure Block (50%) with N3 Structural QLD (50%) across defensive sleeves (incl. SGOV).",
+      riskOn: "TQQQ / QLD",
+      defense: "B2 Block + N3 5d Re-Rank (TLT/GLD/XLU/XLE/SGOV)",
+      defenseType: "rotating_def",
+      structure: "ensemble",
+    },
+    "2state_oos_pure_vr60": {
+      objective: "Zero bull-buffer 2-state strategy using fast 60d vol-ratio surge exit and weekly 5d defensive sleeve momentum rotation (incl. SGOV).",
+      riskOn: "100% TQQQ",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 5d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "2state",
+    },
+    "3state_synth_qld": {
+      objective: "Synthetic-crash validated 3-state engine with 2x QLD caution gear, intermediate 50d breakdown guard, and weekly defensive re-ranking (incl. SGOV).",
+      riskOn: "TQQQ ↔ 2x QLD",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 5d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "3state",
+    },
+    "2state_low_dd": {
+      objective: "Tight volatility ceiling (RVol > 24%) binary switcher that locks one defensive leader (incl. SGOV) per risk-off block (no mid-block rotation).",
+      riskOn: "100% TQQQ",
+      defense: "Locked Block Leader (TLT/GLD/XLU/XLE/SGOV · 0d)",
+      defenseType: "pure_block",
+      structure: "2state",
+    },
+    "2state_max_ret": {
+      objective: "Wider vol tolerance (VR > 1.45) binary switcher holding a single defensive pick (incl. SGOV) per risk-off block to stay invested in rallies.",
+      riskOn: "100% TQQQ",
+      defense: "Locked Block Leader (TLT/GLD/XLU/XLE/SGOV · 0d)",
+      defenseType: "pure_block",
+      structure: "2state",
+    },
+    "2state_weekly_rot": {
+      objective: "High-RVol threshold (36%) 2-state switcher that re-ranks TLT/GLD/XLU/XLE/SGOV every 5 trading days while in risk-off.",
+      riskOn: "100% TQQQ",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 5d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "2state",
+    },
+    "2state_bull_buf_weekly": {
+      objective: "Adds a +6% RVol buffer during strong SPY uptrends (> +4% above 200d SMA) with weekly 5d defensive sleeve rotation (incl. SGOV).",
+      riskOn: "100% TQQQ",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 5d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "2state",
+    },
+    "2state_rsi_filtered": {
+      objective: "2-state switcher adding an RSI-14 >= 36 recovery floor to block premature TQQQ re-entry during falling knives, with monthly DEF re-rank (incl. SGOV).",
+      riskOn: "100% TQQQ",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 21d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "2state",
+    },
+    "2state_macro_flight": {
+      objective: "Adds a TLT/SPY 10-day flight-to-safety bond-outperformance trigger to exit TQQQ early, with monthly 21d defensive rotation (incl. SGOV).",
+      riskOn: "100% TQQQ",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 21d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "2state",
+    },
+    "2state_all_weather_multi": {
+      objective: "Combines RSI-14 recovery filter, SPY 50d breakdown guard, and TLT/SPY flight-to-safety exit with monthly defensive re-ranking (incl. SGOV).",
+      riskOn: "100% TQQQ",
+      defense: "Top-1 Mom (TLT/GLD/XLU/XLE/SGOV · 21d Re-Rank)",
+      defenseType: "rotating_def",
+      structure: "2state",
+    },
+    "3state_orig": {
+      objective: "Original A-RVol v3 baseline stepping one gear at a time (TQQQ ↔ QLD ↔ DEF incl. SGOV) with credit spread and 40d Donchian exits.",
+      riskOn: "TQQQ ↔ 2x QLD (1-Step)",
+      defense: "Locked Block Leader (90d/30d Mom incl. SGOV · 0d)",
+      defenseType: "pure_block",
+      structure: "3state",
+    },
+    "3state_multi": {
+      objective: "A-RVol v3 3-state variant allowing direct TQQQ → DEF (incl. SGOV) jumps during severe shocks instead of pausing one day in QLD.",
+      riskOn: "TQQQ ↔ 2x QLD (Direct Jump)",
+      defense: "Locked Block Leader (90d/30d Mom incl. SGOV · 0d)",
+      defenseType: "pure_block",
+      structure: "3state",
+    },
+  };
+
+  function getStrategyMeta(s) {
+    if (!s) {
+      return { objective: "", riskOn: "—", defense: "—", defenseType: "rotating_def", structure: "2state" };
+    }
+    if (STRATEGY_CATALOG_META[s.key]) {
+      return STRATEGY_CATALOG_META[s.key];
+    }
+    const fam = String(s.family || "").toLowerCase();
+    const p = s.params || {};
+    const defAsset = String(p.defensive_asset || "");
+    const defenseType = defAsset === "SGOV" || fam.includes("sgov")
+      ? "sgov_cash"
+      : (fam.includes("basket") ? "global_basket" : (Number(p.rerank_def_days || 0) > 0 ? "rotating_def" : "pure_block"));
+    const structure = fam.includes("ensemble") || s.key.includes("ensemble") || s.key.includes("dual")
+      ? "ensemble"
+      : (s.key.includes("3state") || p.use_qld_step ? "3state" : "2state");
+    return {
+      objective: s.label || "Custom regime-switching strategy configured in Live Parameter Lab.",
+      riskOn: p.risk_basket || (structure === "3state" ? "TQQQ / QLD" : "TQQQ"),
+      defense: p.def_basket || (defAsset ? `100% ${defAsset}` : `DEF Sleeve (${p.rerank_def_days || 0}d Re-Rank)`),
+      defenseType,
+      structure,
+    };
+  }
+
+  function getStrategyLiveHolding(s) {
+    const ns = s && s.next_signal ? s.next_signal : null;
+    const lastIdx = s && s.assets ? s.assets.length - 1 : -1;
+    const curReg = ns ? ns.current_regime : (lastIdx >= 0 ? s.regimes[lastIdx] : "DEF");
+    const curAst = ns ? ns.current_asset : (lastIdx >= 0 ? s.assets[lastIdx] : "—");
+    const nxtReg = ns ? ns.next_regime : curReg;
+    const nxtAst = ns ? ns.next_asset : curAst;
+    const hasChange = Boolean(ns && ns.has_change);
+    const triggerReason = ns ? (ns.trigger_reason || "") : "";
+    const activeBlock = s && s.blocks && s.blocks.length ? s.blocks[s.blocks.length - 1] : null;
+    const legs = parseHoldingConstituents(curAst, curReg);
+    const isCashNow = curReg === "DEF" && legs.length === 1 && (legs[0].asset === "SGOV" || legs[0].asset === "BIL");
+    const isRiskOnNow = curReg === "TQQQ" || curReg === "QLD" || curReg === "SPLIT";
+    const isDefAssetNow = curReg === "DEF" && !isCashNow;
+    return {
+      curReg,
+      curAst,
+      nxtReg,
+      nxtAst,
+      hasChange,
+      triggerReason,
+      activeBlock,
+      legs,
+      isCashNow,
+      isRiskOnNow,
+      isDefAssetNow,
+    };
+  }
 
   function parseHoldingConstituents(rawStr, fallbackReg = "DEF") {
     const s = rawStr ? String(rawStr).trim() : "";
@@ -363,10 +598,11 @@
   }
 
   function updateHoldingStateCells(idx) {
+    if (state.activeTab !== "backtest") return;
     const tbody = document.getElementById("kpiMatrixBody");
     if (!tbody || !state.raw) return;
-    const strats = getActiveStrategies();
-    strats.forEach((s) => {
+    const all = getAllLoadedStrategies();
+    all.forEach((s) => {
       const row = tbody.querySelector(`tr[data-strat-key="${s.key}"]`);
       if (row) {
         const stateCell = row.querySelector(".state-col-cell");
@@ -385,9 +621,19 @@
     customStrategy: null,
     visibleStratKeys: null,
     visibleBenchmarks: { TQQQ: true, QQQ: true },
+    activeTab: window.location.hash === "#backtest" ? "backtest" : "telemetry",
+    matrixScope: "all",
+    showMatrixObjectives: true,
+    inspectKey: null,
     rosterOpen: false,
     rosterPreset: "all",
-    focusKey: "dual_engine_e2",
+    rosterSearch: "",
+    rosterDefenseFilter: "all",
+    rosterHoldingFilter: "all",
+    rosterStructureFilter: "all",
+    rosterFamilyFilter: "all",
+    rosterSort: "default",
+    focusKey: "sgov_e2_dual",
     periodKey: "ACTUAL",
     startIdx: 0,
     endIdx: 0,
@@ -405,6 +651,7 @@
     ledgerRegimeFilter: "ALL",
     ledgerSearch: "",
     kpiSort: { col: null, dir: "desc" },
+    topNExclude: 10,
     showAllDiv: false,
     showAllLedger: false,
     selectedSleeveAsset: null,
@@ -443,24 +690,64 @@
     const years = Math.max(1 / 252, n / 252.0);
     const cagr_pct = (Math.pow(Math.max(1e-6, multiple), 1.0 / years) - 1.0) * 100.0;
 
-    // Window peak-to-trough drawdown within [sIdx, eIdx]
+    // Window peak-to-trough drawdown, Ulcer Index, and distinct drawdown episodes for Burke Ratio
     let peak = eqArr[sIdx];
     let max_dd = 0.0;
+    let uiSqSum = 0.0;
+    let burkeSqSum = 0.0;
+    let inDd = false;
+    let curEpisodeMaxDd = 0.0; // positive decimal
+    const winLen = Math.max(1, eIdx - sIdx + 1);
+
     for (let i = sIdx; i <= eIdx; i++) {
-      if (eqArr[i] > peak) peak = eqArr[i];
-      const dd = (eqArr[i] / peak - 1.0) * 100.0;
-      if (dd < max_dd) max_dd = dd;
+      const v = eqArr[i];
+      let ddDec = 0.0;
+      if (v >= peak) {
+        if (inDd) {
+          burkeSqSum += curEpisodeMaxDd * curEpisodeMaxDd;
+          inDd = false;
+          curEpisodeMaxDd = 0.0;
+        }
+        peak = v;
+      } else {
+        ddDec = (peak - v) / peak;
+        inDd = true;
+        if (ddDec > curEpisodeMaxDd) curEpisodeMaxDd = ddDec;
+      }
+      const ddPct = -ddDec * 100.0;
+      if (ddPct < max_dd) max_dd = ddPct;
+      const ddPctPos = ddDec * 100.0;
+      uiSqSum += ddPctPos * ddPctPos;
+    }
+    if (inDd && curEpisodeMaxDd > 0.0) {
+      burkeSqSum += curEpisodeMaxDd * curEpisodeMaxDd;
     }
 
-    // Daily returns within window for Sharpe
+    const ulcer_index_pct = Math.sqrt(uiSqSum / winLen);
+    const cagrDec = cagr_pct / 100.0;
+    const martin = ulcer_index_pct > 1e-9 ? cagr_pct / ulcer_index_pct : 0.0;
+    const burke = burkeSqSum > 1e-12 ? cagrDec / Math.sqrt(burkeSqSum) : 0.0;
+
+    // Daily returns within window for Sharpe, Top-N Day Exclusion CAGR, and Best-Year Exclusion CAGR
     let sumR = 0.0;
     let sumR2 = 0.0;
     let countR = 0;
+    const dailyRets = new Array(Math.max(0, eIdx - sIdx));
+    const dates = state.raw && state.raw.dates ? state.raw.dates : null;
+    const yrProd = new Map();
+    const yrCnt = new Map();
+
     for (let i = sIdx + 1; i <= eIdx; i++) {
       const r = eqArr[i] / eqArr[i - 1] - 1.0;
       sumR += r;
       sumR2 += r * r;
+      dailyRets[countR] = r;
       countR++;
+      if (dates && dates[i]) {
+        const yr = String(dates[i]).slice(0, 4);
+        yrProd.set(yr, (yrProd.get(yr) || 1.0) * (1.0 + r));
+        yrCnt.set(yr, (yrCnt.get(yr) || 0) + 1);
+      }
     }
     let sharpe = 0.0;
     if (countR > 1) {
@@ -470,6 +757,52 @@
       sharpe = (mean / std) * Math.sqrt(252);
     }
     const calmar = max_dd < 0 ? cagr_pct / Math.abs(max_dd) : 0.0;
+
+    // Top-N best positive daily return exclusion (keep full calendar span n/252 years)
+    const topN = Math.max(0, Number(state.topNExclude) || 10);
+    let cagr_ex_top_n = cagr_pct;
+    if (countR > 1) {
+      const k = Math.min(topN, Math.max(0, countR - 1));
+      const sortedR = dailyRets.slice(0, countR).sort((a, b) => a - b);
+      const cutoff = countR - k;
+      let prodEx = 1.0;
+      for (let j = 0; j < countR; j++) {
+        const rv = sortedR[j];
+        if (j >= cutoff && rv > 0.0) continue;
+        prodEx *= (1.0 + rv);
+      }
+      cagr_ex_top_n = prodEx > 1e-12
+        ? (Math.pow(prodEx, 252.0 / countR) - 1.0) * 100.0
+        : -100.0;
+    }
+
+    // Best-Year Exclusion CAGR (requires at least 2 distinct calendar years in window)
+    let cagr_ex_best_year = null;
+    let best_year = null;
+    let best_year_ret_pct = null;
+    if (yrProd.size >= 2) {
+      let bestP = -Infinity;
+      yrProd.forEach((p, y) => {
+        if (p > bestP) {
+          bestP = p;
+          best_year = y;
+        }
+      });
+      best_year_ret_pct = (bestP - 1.0) * 100.0;
+      let remProd = 1.0;
+      let remDays = 0;
+      yrProd.forEach((p, y) => {
+        if (y !== best_year) {
+          remProd *= p;
+          remDays += yrCnt.get(y) || 0;
+        }
+      });
+      if (remDays >= 2) {
+        cagr_ex_best_year = remProd > 1e-12
+          ? (Math.pow(remProd, 252.0 / remDays) - 1.0) * 100.0
+          : -100.0;
+      }
+    }
 
     // Regimes & transitions within window
     let n_transitions = 0;
@@ -536,6 +869,14 @@
       max_dd_pct: max_dd,
       sharpe,
       calmar,
+      burke,
+      martin,
+      ulcer_index_pct,
+      cagr_ex_top_n,
+      top_n: topN,
+      cagr_ex_best_year,
+      best_year,
+      best_year_ret_pct,
       n_transitions,
       transitions_per_yr,
       pct_tqqq,
@@ -569,6 +910,83 @@
     const active = getActiveStrategies();
     if (active.length === 0) return null;
     return active.find((s) => s.key === key) || active[0];
+  }
+
+  function getAnyStrategyByKey(key) {
+    const all = getAllLoadedStrategies();
+    if (all.length === 0) return null;
+    return all.find((s) => s.key === key) || getStrategyByKey(state.focusKey) || all[0];
+  }
+
+  function setWorkbenchTab(tabName, opts = {}) {
+    const nextTab = tabName === "backtest" ? "backtest" : "telemetry";
+    state.activeTab = nextTab;
+
+    const btnTel = document.getElementById("wbTabTelemetry");
+    const btnBt = document.getElementById("wbTabBacktest");
+    const panelTel = document.getElementById("wbPanelTelemetry");
+    const panelBt = document.getElementById("wbPanelBacktest");
+    const jumpLabel = document.getElementById("wbQuickSwitchTabLabel");
+    const jumpBtn = document.getElementById("wbQuickSwitchTabBtn");
+
+    const isBt = nextTab === "backtest";
+    if (btnTel) {
+      btnTel.classList.toggle("active", !isBt);
+      btnTel.setAttribute("aria-selected", String(!isBt));
+      btnTel.setAttribute("tabindex", !isBt ? "0" : "-1");
+    }
+    if (btnBt) {
+      btnBt.classList.toggle("active", isBt);
+      btnBt.setAttribute("aria-selected", String(isBt));
+      btnBt.setAttribute("tabindex", isBt ? "0" : "-1");
+    }
+    if (panelTel) {
+      if (!isBt) panelTel.removeAttribute("hidden");
+      else panelTel.setAttribute("hidden", "");
+    }
+    if (panelBt) {
+      if (isBt) panelBt.removeAttribute("hidden");
+      else panelBt.setAttribute("hidden", "");
+    }
+    if (jumpLabel) {
+      jumpLabel.textContent = isBt ? "View Selected on Charts →" : "Select & Compare All →";
+    }
+    if (jumpBtn) {
+      jumpBtn.setAttribute(
+        "title",
+        isBt
+          ? "Return to Regime Telemetry & Charts with your selected strategies"
+          : "Open Backtest Matrix & Strategy Selector tab"
+      );
+    }
+
+    if (window.history && window.history.replaceState) {
+      const targetHash = isBt ? "#backtest" : "#telemetry";
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, "", targetHash);
+      }
+    }
+
+    if (isBt) {
+      renderStrategyRoster();
+      renderKpiMatrix();
+      if (opts.focusSearch) {
+        const inp = document.getElementById("rosterSearchInput");
+        if (inp) {
+          requestAnimationFrame(() => {
+            inp.focus();
+            inp.select();
+          });
+        }
+      }
+    } else {
+      requestAnimationFrame(() => {
+        renderRibbonLabels();
+        renderCursorBlockTable();
+        drawRibbons();
+        drawMainChart();
+      });
+    }
   }
 
   function saveRosterPrefs() {
@@ -656,6 +1074,25 @@
     renderStrategyRoster();
   }
 
+  function getRosterPresetKeySets(all) {
+    return {
+      sgov_cash: all.filter((s) => getStrategyMeta(s).defenseType === "sgov_cash").map((s) => s.key),
+      all: all.map((s) => s.key),
+      global_basket: ["basket_global_ensemble", "basket_global_3state", "basket_global_2state", "dual_engine_e2", "dual_engine_e4"],
+      anti_overfit: [
+        "sgov_e2_dual", "sgov_e4_tail", "sgov_n2_vr60", "sgov_n3_qld",
+        "basket_global_ensemble", "dual_engine_e2", "dual_engine_e4", "2state_oos_pure_vr60", "3state_synth_qld",
+      ],
+      core: [
+        "sgov_e2_dual", "sgov_e4_tail", "sgov_n2_vr60", "sgov_global_2state",
+        "basket_global_ensemble", "basket_global_3state", "basket_global_2state",
+        "dual_engine_e2", "dual_engine_e4", "2state_max_ret", "2state_weekly_rot",
+      ],
+      two_state: all.filter((s) => getStrategyMeta(s).structure === "2state").map((s) => s.key),
+      three_state: all.filter((s) => getStrategyMeta(s).structure !== "2state").map((s) => s.key),
+    };
+  }
+
   function applyRosterPreset(presetKey) {
     const all = state.raw ? state.raw.strategies : [];
     if (presetKey === "tqqq_only") {
@@ -669,21 +1106,7 @@
       refreshDashboardViews();
       return;
     }
-    const keySets = {
-      all: all.map((s) => s.key),
-      global_basket: ["basket_global_ensemble", "basket_global_3state", "basket_global_2state", "dual_engine_e2", "dual_engine_e4"],
-      anti_overfit: [
-        "basket_global_ensemble", "basket_global_3state", "basket_global_2state",
-        "dual_engine_e2", "dual_engine_e4", "2state_oos_pure_vr60", "3state_synth_qld",
-      ],
-      core: [
-        "basket_global_ensemble", "basket_global_3state", "basket_global_2state",
-        "dual_engine_e2", "dual_engine_e4", "2state_oos_pure_vr60", "3state_synth_qld",
-        "2state_low_dd", "2state_max_ret", "2state_weekly_rot", "2state_bull_buf_weekly", "3state_multi",
-      ],
-      two_state: all.filter((s) => !s.key.startsWith("3state") && !s.key.startsWith("dual_engine") && s.key !== "basket_global_3state" && s.key !== "basket_global_ensemble").map((s) => s.key),
-      three_state: all.filter((s) => s.key.startsWith("3state") || s.key.startsWith("dual_engine") || s.key === "basket_global_3state" || s.key === "basket_global_ensemble").map((s) => s.key),
-    };
+    const keySets = getRosterPresetKeySets(all);
     const picked = (keySets[presetKey] || keySets.all).filter((k) => all.some((s) => s.key === k));
     state.visibleStratKeys = new Set(picked.length > 0 ? picked : all.map((s) => s.key));
     if (presetKey === "all") {
@@ -694,146 +1117,286 @@
     refreshDashboardViews();
   }
 
+  function escapeHtml(raw) {
+    return String(raw == null ? "" : raw)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function getFilteredSortedRosterStrategies() {
+    const allBase = getAllLoadedStrategies();
+    const q = (state.rosterSearch || "").trim().toLowerCase();
+    const defF = state.rosterDefenseFilter || "all";
+    const holdF = state.rosterHoldingFilter || "all";
+    const strF = state.rosterStructureFilter || "all";
+    const famF = state.rosterFamilyFilter || "all";
+    const sortBy = state.rosterSort || "default";
+
+    const hasWindow = Boolean(state.raw && state.raw.dates && state.endIdx > state.startIdx);
+
+    const enriched = allBase.map((s, idx) => {
+      const meta = getStrategyMeta(s);
+      const live = getStrategyLiveHolding(s);
+      const winM = hasWindow
+        ? computeWindowMetrics(s.eq, s.dd, s.regimes, state.startIdx, state.endIdx, s.assets)
+        : null;
+      const cagr = winM ? winM.cagr_pct : (s.metrics ? s.metrics.cagr_pct : 0);
+      const mdd = winM ? winM.max_dd_pct : (s.metrics ? s.metrics.max_dd_pct : 0);
+      const sharpe = winM ? winM.sharpe : (s.metrics ? s.metrics.sharpe : 0);
+      const calmar = winM ? winM.calmar : (s.metrics ? s.metrics.calmar : 0);
+      const martin = winM ? winM.martin : (s.metrics ? (s.metrics.martin || 0) : 0);
+      const burke = winM ? winM.burke : (s.metrics ? (s.metrics.burke || 0) : 0);
+      const cagrExBestYr = winM
+        ? (winM.cagr_ex_best_year !== null ? winM.cagr_ex_best_year : -Infinity)
+        : (s.metrics && s.metrics.cagr_ex_best_year_pct != null ? s.metrics.cagr_ex_best_year_pct : -Infinity);
+      const swYr = winM ? parseFloat(winM.transitions_per_yr) : (s.metrics ? s.metrics.transitions_per_yr : 0);
+      return { s, idx, meta, live, cagr, mdd, sharpe, calmar, martin, burke, cagrExBestYr, swYr };
+    });
+
+    const filtered = enriched.filter(({ s, meta, live }) => {
+      if (defF !== "all" && meta.defenseType !== defF) return false;
+      if (strF !== "all" && meta.structure !== strF) return false;
+      if (famF !== "all" && (s.family || "Strategies") !== famF) return false;
+      if (holdF === "cash" && !live.isCashNow) return false;
+      if (holdF === "risk_on" && !live.isRiskOnNow) return false;
+      if (holdF === "def_asset" && !live.isDefAssetNow) return false;
+      if (holdF === "switch_pending" && !live.hasChange) return false;
+
+      if (q) {
+        const hay = [
+          s.key,
+          s.label,
+          s.short_label,
+          s.family,
+          meta.objective,
+          meta.riskOn,
+          meta.defense,
+          meta.defenseType,
+          meta.structure,
+          live.curReg,
+          live.curAst,
+          live.nxtReg,
+          live.nxtAst,
+          live.triggerReason,
+          live.hasChange ? "switch pending change trade" : "hold",
+          live.isCashNow ? "cash t-bill sgov bil" : "",
+        ].join(" ").toLowerCase();
+        // Support multi-term search (space-separated AND matching)
+        const terms = q.split(/\s+/).filter(Boolean);
+        if (!terms.every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    });
+
+    if (sortBy !== "default") {
+      filtered.sort((a, b) => {
+        if (sortBy === "calmar") return b.calmar - a.calmar;
+        if (sortBy === "martin") return b.martin - a.martin;
+        if (sortBy === "burke") return b.burke - a.burke;
+        if (sortBy === "cagr") return b.cagr - a.cagr;
+        if (sortBy === "cagr_ex_best_year") return b.cagrExBestYr - a.cagrExBestYr;
+        if (sortBy === "sharpe") return b.sharpe - a.sharpe;
+        if (sortBy === "mdd") return b.mdd - a.mdd; // less negative is shallower
+        if (sortBy === "turnover") return a.swYr - b.swYr;
+        if (sortBy === "name") return String(a.s.short_label || a.s.label).localeCompare(String(b.s.short_label || b.s.label));
+        return a.idx - b.idx;
+      });
+    }
+
+    return filtered;
+  }
+
+  function renderRosterLiveSummary(activeBase) {
+    const wrap = document.getElementById("rosterLiveSummary");
+    if (!wrap) return;
+    if (!activeBase || activeBase.length === 0) {
+      wrap.innerHTML = `<span class="roster-sum-chip roster-sum-muted">Baseline Mode: B&amp;H TQQQ</span>`;
+      return;
+    }
+
+    const holdingBuckets = new Map();
+    let pendingCount = 0;
+    activeBase.forEach((s) => {
+      const live = getStrategyLiveHolding(s);
+      if (live.hasChange) pendingCount += 1;
+      const key = live.curReg === "DEF"
+        ? (live.legs.length === 1 ? live.legs[0].asset : "DEF Basket")
+        : (live.curReg === "SPLIT" ? "SPLIT" : live.curReg);
+      holdingBuckets.set(key, (holdingBuckets.get(key) || 0) + 1);
+    });
+
+    const sortedBuckets = Array.from(holdingBuckets.entries()).sort((a, b) => b[1] - a[1]);
+    const chips = sortedBuckets.slice(0, 4).map(([label, cnt]) => {
+      let cls = "roster-sum-def";
+      if (label === "TQQQ") cls = "roster-sum-tqqq";
+      else if (label === "QLD") cls = "roster-sum-qld";
+      else if (label === "SGOV" || label === "BIL") cls = "roster-sum-cash";
+      else if (label === "SPLIT") cls = "roster-sum-split";
+      return `<span class="roster-sum-chip ${cls}" title="${cnt} active ${cnt === 1 ? "strategy" : "strategies"} currently holding ${escapeHtml(label)}">${cnt} ${escapeHtml(label)}</span>`;
+    });
+    if (sortedBuckets.length > 4) {
+      const rest = sortedBuckets.slice(4).reduce((acc, [, cnt]) => acc + cnt, 0);
+      chips.push(`<span class="roster-sum-chip roster-sum-muted">+${rest} other</span>`);
+    }
+    if (pendingCount > 0) {
+      chips.push(
+        `<button type="button" class="roster-sum-chip roster-sum-alert" id="rosterPendingJumpBtn" title="Click to filter strategies with a trade scheduled at next market open">${pendingCount} Next-Open Switch${pendingCount > 1 ? "es" : ""}</button>`
+      );
+    }
+
+    wrap.innerHTML = `<span class="roster-sum-label">Holding:</span>${chips.join("")}`;
+    const jumpBtn = document.getElementById("rosterPendingJumpBtn");
+    if (jumpBtn) {
+      jumpBtn.addEventListener("click", () => {
+        state.rosterHoldingFilter = "switch_pending";
+        state.matrixScope = "all";
+        setWorkbenchTab("backtest");
+      });
+    }
+  }
+
   function renderStrategyRoster() {
     const badge = document.getElementById("rosterActiveBadge");
-    const grid = document.getElementById("rosterGroupsGrid");
+    const catBadge = document.getElementById("wbCatalogCountBadge");
     const allBase = state.raw ? state.raw.strategies : [];
+    const allLoaded = getAllLoadedStrategies();
     const activeBase = allBase.filter((s) => !state.visibleStratKeys || state.visibleStratKeys.has(s.key));
+    const activeTotal = activeBase.length + (state.customStrategy ? 1 : 0);
     const nBench = (state.visibleBenchmarks.TQQQ ? 1 : 0) + (state.visibleBenchmarks.QQQ ? 1 : 0);
 
     if (badge) {
-      badge.textContent = `${activeBase.length} / ${allBase.length} Strategies · ${nBench}/2 Bench`;
+      badge.textContent = `${activeTotal} Plotted · ${nBench}/2 Bench`;
+    }
+    if (catBadge) {
+      catBadge.textContent = `${allLoaded.length} Strategies`;
     }
 
+    const scopeAllBtn = document.getElementById("matrixScopeAllBtn");
+    const scopeSelBtn = document.getElementById("matrixScopeSelBtn");
+    if (scopeAllBtn) {
+      scopeAllBtn.textContent = `All Catalog (${allLoaded.length})`;
+      scopeAllBtn.classList.toggle("active", state.matrixScope !== "selected");
+    }
+    if (scopeSelBtn) {
+      scopeSelBtn.textContent = `Selected Only (${activeTotal})`;
+      scopeSelBtn.classList.toggle("active", state.matrixScope === "selected");
+    }
+
+    const objBtn = document.getElementById("toggleMatrixObjectivesBtn");
+    if (objBtn) {
+      objBtn.classList.toggle("active", Boolean(state.showMatrixObjectives));
+      objBtn.setAttribute("aria-pressed", String(Boolean(state.showMatrixObjectives)));
+      objBtn.textContent = state.showMatrixObjectives ? "Objectives: On" : "Objectives: Off";
+    }
+
+    renderRosterLiveSummary(activeBase);
+
+    // Update quick preset button labels with accurate live counts
+    const keySets = getRosterPresetKeySets(allBase);
+    const presetLabels = {
+      sgov_cash: `SGOV Cash-Only (${keySets.sgov_cash.length})`,
+      core: `Recommended (${keySets.core.filter((k) => allBase.some((s) => s.key === k)).length})`,
+      global_basket: `Global Baskets (${keySets.global_basket.filter((k) => allBase.some((s) => s.key === k)).length})`,
+      anti_overfit: `Anti-Overfit (${keySets.anti_overfit.filter((k) => allBase.some((s) => s.key === k)).length})`,
+      all: `All (${allBase.length})`,
+      tqqq_only: "TQQQ Only",
+    };
     document.querySelectorAll("[data-roster-preset]").forEach((btn) => {
       const p = btn.getAttribute("data-roster-preset");
+      if (presetLabels[p]) btn.textContent = presetLabels[p];
       btn.classList.toggle("active", p === state.rosterPreset);
     });
 
-    if (!grid || !state.raw) return;
-
-    const groups = new Map();
-    allBase.forEach((s) => {
-      const fam = s.family || "Strategies";
-      if (!groups.has(fam)) groups.set(fam, []);
-      groups.get(fam).push(s);
+    // Sync benchmark checkboxes in Band 1
+    document.querySelectorAll(".roster-bench-chk").forEach((chk) => {
+      const bKey = chk.getAttribute("data-bench-key");
+      const isOn = Boolean(state.visibleBenchmarks[bKey]);
+      chk.checked = isOn;
+      const lbl = chk.closest(".roster-bench-pill");
+      if (lbl) lbl.classList.toggle("is-checked", isOn);
     });
 
-    const cardsHtml = [];
-    groups.forEach((items, famName) => {
-      const chips = items
-        .map((s) => {
-          const isChecked = !state.visibleStratKeys || state.visibleStratKeys.has(s.key);
-          const cal = s.metrics ? s.metrics.calmar.toFixed(2) : "—";
-          const cagr = s.metrics ? `${s.metrics.cagr_pct.toFixed(1)}%` : "—";
-          const mdd = s.metrics ? `${s.metrics.max_dd_pct.toFixed(1)}%` : "—";
-          return `
-            <label class="roster-chip ${isChecked ? "is-checked" : ""}" title="${s.label}">
-              <span class="roster-chip-left">
-                <input type="checkbox" class="roster-strat-chk" data-strat-key="${s.key}" ${isChecked ? "checked" : ""} />
-                <span class="roster-chip-dot" style="background:${s.color}"></span>
-                <span class="roster-chip-name">${s.short_label}</span>
-              </span>
-              <span class="roster-chip-meta">${cagr} / ${mdd} · Cal ${cal}</span>
-            </label>
-          `;
-        })
-        .join("");
-
-      const allGroupOn = items.every((s) => !state.visibleStratKeys || state.visibleStratKeys.has(s.key));
-      cardsHtml.push(`
-        <div class="roster-group-card">
-          <div class="roster-group-head">
-            <span>${famName} (${items.length})</span>
-            <button type="button" class="roster-group-toggle-all" data-family="${famName}" data-action="${allGroupOn ? "off" : "on"}">${allGroupOn ? "Hide Group" : "Show Group"}</button>
-          </div>
-          <div class="roster-chip-list">${chips}</div>
-        </div>
-      `);
+    // Sync facet button active states
+    document.querySelectorAll("[data-roster-defense]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-roster-defense") === state.rosterDefenseFilter);
+    });
+    document.querySelectorAll("[data-roster-holding]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-roster-holding") === state.rosterHoldingFilter);
+    });
+    document.querySelectorAll("[data-roster-structure]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-roster-structure") === state.rosterStructureFilter);
     });
 
-    // Passive Benchmarks card
-    const bms = [
-      { key: "TQQQ", label: "B&H TQQQ (3x)", color: "#64748B", meta: "3x Nasdaq-100 Ref" },
-      { key: "QQQ", label: "B&H QQQ (1x)", color: "#38BDF8", meta: "1x Nasdaq-100 Ref" },
-    ];
-    const bmChips = bms
-      .map((b) => {
-        const isOn = Boolean(state.visibleBenchmarks[b.key]);
-        return `
-          <label class="roster-chip ${isOn ? "is-checked" : ""}">
-            <span class="roster-chip-left">
-              <input type="checkbox" class="roster-bench-chk" data-bench-key="${b.key}" ${isOn ? "checked" : ""} />
-              <span class="roster-chip-dot" style="background:${b.color}"></span>
-              <span class="roster-chip-name">${b.label}</span>
-            </span>
-            <span class="roster-chip-meta">${b.meta}</span>
-          </label>
-        `;
-      })
-      .join("");
-    cardsHtml.push(`
-      <div class="roster-group-card">
-        <div class="roster-group-head">
-          <span>Passive Benchmarks (2)</span>
-        </div>
-        <div class="roster-chip-list">${bmChips}</div>
-      </div>
-    `);
+    // Sync search clear button & reset filters button
+    const searchClear = document.getElementById("rosterSearchClear");
+    if (searchClear) searchClear.hidden = !(state.rosterSearch && state.rosterSearch.length > 0);
+    const hasActiveFilters = Boolean(
+      (state.rosterSearch && state.rosterSearch.trim()) ||
+      state.rosterDefenseFilter !== "all" ||
+      state.rosterHoldingFilter !== "all" ||
+      state.rosterStructureFilter !== "all" ||
+      state.rosterFamilyFilter !== "all" ||
+      state.rosterSort !== "default" ||
+      state.matrixScope === "selected" ||
+      (state.kpiSort && state.kpiSort.col)
+    );
+    const resetFiltersBtn = document.getElementById("rosterResetFiltersBtn");
+    if (resetFiltersBtn) resetFiltersBtn.hidden = !hasActiveFilters;
 
-    grid.innerHTML = cardsHtml.join("");
-
-    grid.querySelectorAll(".roster-strat-chk").forEach((chk) => {
-      chk.addEventListener("change", (e) => {
-        const key = e.target.getAttribute("data-strat-key");
-        if (!state.visibleStratKeys) {
-          state.visibleStratKeys = new Set(allBase.map((s) => s.key));
-        }
-        if (e.target.checked) {
-          state.visibleStratKeys.add(key);
-        } else {
-          state.visibleStratKeys.delete(key);
-        }
-        state.rosterPreset = state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ
-          ? "tqqq_only"
-          : (state.visibleStratKeys.size === allBase.length ? "all" : "custom");
-        saveRosterPrefs();
-        refreshDashboardViews();
+    // Populate Family select dynamically
+    const famSelect = document.getElementById("rosterFamilySelect");
+    if (famSelect && allLoaded.length > 0) {
+      const famCounts = new Map();
+      allLoaded.forEach((s) => {
+        const f = s.family || "Strategies";
+        famCounts.set(f, (famCounts.get(f) || 0) + 1);
       });
-    });
-
-    grid.querySelectorAll(".roster-bench-chk").forEach((chk) => {
-      chk.addEventListener("change", (e) => {
-        const bKey = e.target.getAttribute("data-bench-key");
-        state.visibleBenchmarks[bKey] = Boolean(e.target.checked);
-        if (state.visibleStratKeys && state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ) {
-          state.rosterPreset = "tqqq_only";
-        } else if (state.rosterPreset === "tqqq_only") {
-          state.rosterPreset = "custom";
-        }
-        saveRosterPrefs();
-        refreshDashboardViews();
+      const currentVal = state.rosterFamilyFilter || "all";
+      const opts = [`<option value="all">All Families (${allLoaded.length})</option>`];
+      famCounts.forEach((cnt, fam) => {
+        opts.push(`<option value="${escapeHtml(fam)}"${fam === currentVal ? " selected" : ""}>${escapeHtml(fam)} (${cnt})</option>`);
       });
-    });
+      famSelect.innerHTML = opts.join("");
+      famSelect.value = famCounts.has(currentVal) ? currentVal : "all";
+    }
+  }
 
-    grid.querySelectorAll(".roster-group-toggle-all").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const fam = btn.getAttribute("data-family");
-        const act = btn.getAttribute("data-action");
-        if (!state.visibleStratKeys) {
-          state.visibleStratKeys = new Set(allBase.map((s) => s.key));
-        }
-        const famKeys = allBase.filter((s) => (s.family || "Strategies") === fam).map((s) => s.key);
-        if (act === "on") {
-          famKeys.forEach((k) => state.visibleStratKeys.add(k));
-        } else {
-          famKeys.forEach((k) => state.visibleStratKeys.delete(k));
-        }
-        state.rosterPreset = state.visibleStratKeys.size === 0 ? "tqqq_only" : "custom";
-        saveRosterPrefs();
-        refreshDashboardViews();
-      });
-    });
+  function toggleStrategyVisibility(key, shouldShow) {
+    const allBase = state.raw ? state.raw.strategies : [];
+    if (!state.visibleStratKeys) {
+      state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+    }
+    if (shouldShow) {
+      state.visibleStratKeys.add(key);
+    } else {
+      state.visibleStratKeys.delete(key);
+    }
+    state.rosterPreset = state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ
+      ? "tqqq_only"
+      : (state.visibleStratKeys.size === allBase.length ? "all" : "custom");
+    saveRosterPrefs();
+    refreshDashboardViews();
+  }
+
+  function resetRosterFilters() {
+    state.rosterSearch = "";
+    state.rosterDefenseFilter = "all";
+    state.rosterHoldingFilter = "all";
+    state.rosterStructureFilter = "all";
+    state.rosterFamilyFilter = "all";
+    state.rosterSort = "default";
+    state.matrixScope = "all";
+    state.kpiSort = { col: null, dir: "desc" };
+    const inp = document.getElementById("rosterSearchInput");
+    if (inp) inp.value = "";
+    const sortSel = document.getElementById("rosterSortSelect");
+    if (sortSel) sortSel.value = "default";
+    const famSel = document.getElementById("rosterFamilySelect");
+    if (famSel) famSel.value = "all";
+    renderStrategyRoster();
+    renderKpiMatrix();
   }
 
   function setZoomWindow(sIdx, eIdx, activeDenom = null) {
@@ -879,6 +1442,7 @@
       b.classList.toggle("active", b.getAttribute("data-denom") === activeDenom);
     });
 
+    renderStrategyRoster();
     renderKpiMatrix();
     renderRibbonLabels();
     renderCursorBlockTable();
@@ -974,6 +1538,10 @@
     avg_loss: "desc",
     sharpe: "desc",
     calmar: "desc",
+    burke: "desc",
+    martin: "desc",
+    cagr_ex_top_n: "desc",
+    cagr_ex_best_year: "desc",
     pct_tqqq: "desc",
     cagr_h2: "desc",
     boot_p5: "desc",
@@ -1024,9 +1592,85 @@
       }
     }
 
+    const renderExtendedMetricCells = (m) => {
+      const burkeCls = m.burke >= 0.20 ? "pos-val" : (m.burke < 0 ? "neg-val" : "");
+      const martinCls = m.martin >= 2.20 ? "pos-val" : (m.martin < 0 ? "neg-val" : "");
+      const exTopNCls = m.cagr_ex_top_n >= 0 ? "pos-val" : "neg-val";
+      const exTopNDelta = m.cagr_ex_top_n - m.cagr_pct;
+      const exTopNTip = `CAGR excluding top ${m.top_n} positive daily returns: ${fmtPct(m.cagr_ex_top_n, 2)} (Δ vs headline CAGR: ${fmtPct(exTopNDelta, 2, true)})`;
+
+      const hasBestYr = m.cagr_ex_best_year !== null && m.cagr_ex_best_year !== undefined;
+      const exBestYrCls = hasBestYr ? (m.cagr_ex_best_year >= 0 ? "pos-val" : "neg-val") : "";
+      const exBestYrVal = hasBestYr ? fmtPct(m.cagr_ex_best_year, 1) : "—";
+      const exBestYrSub = hasBestYr && m.best_year
+        ? `ex ${m.best_year} (${fmtPct(m.best_year_ret_pct, 0, true)})`
+        : "≥2 yrs req";
+      const exBestYrTip = hasBestYr
+        ? `CAGR excluding best calendar year (${m.best_year}: ${fmtPct(m.best_year_ret_pct, 2, true)}): ${fmtPct(m.cagr_ex_best_year, 2)}`
+        : "Best-Year Exclusion CAGR requires at least 2 calendar years in the active window";
+
+      return `
+          <td class="num ${burkeCls}" title="Burke Ratio: CAGR / sqrt(sum of squared distinct drawdown episodes) = ${m.burke.toFixed(2)}">${m.burke.toFixed(2)}</td>
+          <td class="num ${martinCls}" title="Martin Ratio (Ulcer Performance Index) = ${m.martin.toFixed(2)} · Ulcer Index = ${m.ulcer_index_pct.toFixed(2)}%">
+            ${m.martin.toFixed(2)}
+            <div class="sub-block-stat">UI ${m.ulcer_index_pct.toFixed(1)}%</div>
+          </td>
+          <td class="num ${exTopNCls}" title="${exTopNTip}">
+            ${fmtPct(m.cagr_ex_top_n, 1)}
+            <div class="sub-block-stat">${fmtPct(exTopNDelta, 1, true)}</div>
+          </td>
+          <td class="num ${exBestYrCls}" title="${exBestYrTip}">
+            ${exBestYrVal}
+            <div class="sub-block-stat">${exBestYrSub}</div>
+          </td>`;
+    };
+
+    const tableEl = document.getElementById("kpiMatrixTable");
+    if (tableEl) {
+      tableEl.classList.toggle("hide-objectives", !state.showMatrixObjectives);
+    }
+
+    const DEF_BADGE_MAP = {
+      sgov_cash: { label: "SGOV Cash", cls: "rtag-cash" },
+      global_basket: { label: "Global Basket", cls: "rtag-basket" },
+      rotating_def: { label: "Rotating DEF", cls: "rtag-rot" },
+      pure_block: { label: "Pure Block", cls: "rtag-block" },
+    };
+    const STR_BADGE_MAP = { "2state": "2-State", "3state": "3-State", ensemble: "Ensemble" };
+
     const curIdx = getActiveCursorIdx();
-    const strats = getActiveStrategies();
-    const rowItems = strats.map((s) => {
+    const allLoaded = getAllLoadedStrategies();
+    const filteredEntries = getFilteredSortedRosterStrategies();
+    const scopedEntries = state.matrixScope === "selected"
+      ? filteredEntries.filter(({ s }) => s.key === "2state_custom" || !state.visibleStratKeys || state.visibleStratKeys.has(s.key))
+      : filteredEntries;
+
+    const checkedInFiltered = filteredEntries.filter(
+      ({ s }) => s.key === "2state_custom" || !state.visibleStratKeys || state.visibleStratKeys.has(s.key)
+    ).length;
+
+    const matchCountEl = document.getElementById("rosterMatchCount");
+    if (matchCountEl) {
+      matchCountEl.textContent = `Showing ${scopedEntries.length} of ${allLoaded.length} (${checkedInFiltered} plotted)`;
+    }
+
+    const selectAllChk = document.getElementById("kpiSelectAllChk");
+    if (selectAllChk) {
+      const selectableShown = scopedEntries.filter(({ s }) => s.key !== "2state_custom");
+      const checkedShown = selectableShown.filter(({ s }) => !state.visibleStratKeys || state.visibleStratKeys.has(s.key)).length;
+      selectAllChk.checked = selectableShown.length > 0 && checkedShown === selectableShown.length;
+      selectAllChk.indeterminate = checkedShown > 0 && checkedShown < selectableShown.length;
+    }
+
+    const rowItems = scopedEntries.map(({ s, meta }) => {
+      const isChecked = s.key === "2state_custom" || !state.visibleStratKeys || state.visibleStratKeys.has(s.key);
+      const inspectTarget = state.inspectKey || state.focusKey;
+      const isFocused = s.key === state.focusKey;
+      const isInspected = s.key === inspectTarget;
+      const defTag = s.key === "2state_custom"
+        ? { label: "Custom Lab", cls: "rtag-basket" }
+        : (DEF_BADGE_MAP[meta.defenseType] || { label: "DEF", cls: "rtag-rot" });
+      const strLabel = STR_BADGE_MAP[meta.structure] || "2-State";
       const m = computeWindowMetrics(s.eq, s.dd, s.regimes, sIdx, eIdx, s.assets);
       const sBlocks = (s.blocks || []).filter((b) => !(b.end_idx < sIdx || b.start_idx > eIdx));
       const bStats = computeBlockStats(sBlocks);
@@ -1034,7 +1678,6 @@
       const dStats = computeBlockStats(sBlocks.filter((b) => b.regime === "DEF"));
       const winTooltip = `Regime Blocks in Window (${sBlocks.length} blocks):\n• Win Rate: ${bStats.winRate.toFixed(1)}% (${bStats.wins}W / ${bStats.losses}L)\n• Average Gain: +${bStats.avgWin.toFixed(2)}%\n• Average Loss: ${bStats.avgLoss.toFixed(2)}%\n• Payoff Ratio: ${bStats.payoff.toFixed(2)}x\n\nBy Block Type:\n• TQQQ (3x): Win Rate ${tStats.winRate.toFixed(1)}% (${tStats.wins}W / ${tStats.losses}L) · Avg Gain +${tStats.avgWin.toFixed(2)}% · Avg Loss ${tStats.avgLoss.toFixed(2)}%\n• DEF (Sleeve): Win Rate ${dStats.winRate.toFixed(1)}% (${dStats.wins}W / ${dStats.losses}L) · Avg Gain +${dStats.avgWin.toFixed(2)}% · Avg Loss ${dStats.avgLoss.toFixed(2)}%`;
       const rob = s.robustness || {};
-      const isFocused = s.key === state.focusKey;
       const ddClass = m.max_dd_pct >= -30.5 ? "pos-val" : "warn-val";
 
       const bootStr = rob.boot_cagr_p5 !== undefined
@@ -1065,13 +1708,30 @@
       const curReg = s.regimes[curIdx] || "TQQQ";
       const curAst = (s.assets && s.assets[curIdx]) || curReg;
       const holdStr = curReg === "TQQQ" ? "TQQQ" : `${curReg}·${curAst}`;
+      const chkDisabledAttr = s.key === "2state_custom" ? "disabled" : "";
 
       const html = `
-        <tr class="kpi-row ${isFocused ? "focused-row" : ""}" data-strat-key="${s.key}" title="Click to focus ${s.label} switch markers on chart">
-          <td>
-            <div class="strat-cell-inner">
-              <span class="strat-dot" style="background:${s.color}"></span>
-              <span>${s.label}</span>
+        <tr class="kpi-row ${isFocused || isInspected ? "focused-row" : ""} ${!isChecked ? "is-unchecked" : ""}" data-strat-key="${escapeHtml(s.key)}" title="Click row to inspect block stats · Check box to plot on charts">
+          <td class="matrix-strat-cell">
+            <div class="matrix-ident-wrap">
+              <label class="matrix-chk-label" title="Toggle ${escapeHtml(s.label)} on workbench charts">
+                <input type="checkbox" class="matrix-strat-chk" data-strat-key="${escapeHtml(s.key)}" ${isChecked ? "checked" : ""} ${chkDisabledAttr} />
+                <span class="strat-dot" style="background:${s.color}"></span>
+              </label>
+              <div class="matrix-ident-main">
+                <div class="matrix-ident-header">
+                  <span class="matrix-strat-title">${escapeHtml(s.label)}</span>
+                  <button type="button" class="matrix-focus-btn ${isFocused ? "active" : ""}" data-focus-key="${escapeHtml(s.key)}" title="${isFocused ? "Pinned as focus strategy on charts" : "Plot & pin switch markers to this strategy"}">${isFocused ? "Focused" : "Focus"}</button>
+                </div>
+                <div class="matrix-tag-row">
+                  <span class="roster-tag ${defTag.cls}">${defTag.label}</span>
+                  <span class="roster-tag rtag-struct">${strLabel}</span>
+                </div>
+                <div class="matrix-obj-block">
+                  <div class="matrix-obj-copy">${escapeHtml(meta.objective)}</div>
+                  <div class="matrix-obj-sleeves"><strong>Risk-On:</strong> ${escapeHtml(meta.riskOn)} · <strong>Def:</strong> ${escapeHtml(meta.defense)}</div>
+                </div>
+              </div>
             </div>
           </td>
           ${renderHoldingStateHtml(s, curIdx)}
@@ -1093,6 +1753,7 @@
           </td>
           <td class="num">${m.sharpe.toFixed(2)}</td>
           <td class="num">${m.calmar.toFixed(2)}</td>
+          ${renderExtendedMetricCells(m)}
           <td class="num" title="${m.n_transitions} regime switches in active window (${m.transitions_per_yr}/yr)">
             <strong>${m.n_transitions}</strong><div class="sub-block-stat">${m.transitions_per_yr}/yr</div>
           </td>
@@ -1127,6 +1788,10 @@
           avg_loss: bStats.losses > 0 ? bStats.avgLoss : null,
           sharpe: m.sharpe,
           calmar: m.calmar,
+          burke: m.burke,
+          martin: m.martin,
+          cagr_ex_top_n: m.cagr_ex_top_n,
+          cagr_ex_best_year: m.cagr_ex_best_year,
           switches: m.n_transitions,
           pct_tqqq: m.pct_tqqq,
           cagr_h2: m.cagr_h2,
@@ -1137,8 +1802,27 @@
       };
     });
 
+    const showBenchInMatrix = (bKey) => {
+      if (!state.raw.benchmarks || !state.raw.benchmarks[bKey]) return false;
+      if (state.matrixScope === "selected" && !state.visibleBenchmarks[bKey]) return false;
+      if (
+        state.rosterDefenseFilter !== "all" ||
+        state.rosterStructureFilter !== "all" ||
+        state.rosterFamilyFilter !== "all" ||
+        state.rosterHoldingFilter === "cash" ||
+        state.rosterHoldingFilter === "def_asset" ||
+        state.rosterHoldingFilter === "switch_pending"
+      ) {
+        return false;
+      }
+      const q = (state.rosterSearch || "").trim().toLowerCase();
+      if (q && !`buy & hold ${bKey} benchmark passive`.toLowerCase().includes(q)) return false;
+      return true;
+    };
+
     // Append TQQQ Buy & Hold Benchmark Row (Computed dynamically for active window)
-    if (state.visibleBenchmarks.TQQQ && state.raw.benchmarks && state.raw.benchmarks.TQQQ) {
+    if (showBenchInMatrix("TQQQ")) {
+      const isTChecked = Boolean(state.visibleBenchmarks.TQQQ);
       const bmT = computeWindowMetrics(state.raw.benchmarks.TQQQ.eq, state.raw.benchmarks.TQQQ.dd, null, sIdx, eIdx);
       const retSignT = bmT.total_return_pct >= 0 ? "+" : "";
       const retClsT = bmT.total_return_pct >= 0 ? "pos-val" : "neg-val";
@@ -1146,11 +1830,24 @@
 
       rowItems.push({
         html: `
-          <tr class="kpi-row" data-benchmark="TQQQ">
-            <td>
-              <div class="strat-cell-inner">
-                <span class="strat-dot" style="background:#64748B"></span>
-                <span style="color:var(--text-secondary)">Buy &amp; Hold TQQQ (3x Benchmark)</span>
+          <tr class="kpi-row ${!isTChecked ? "is-unchecked" : ""}" data-benchmark="TQQQ">
+            <td class="matrix-strat-cell">
+              <div class="matrix-ident-wrap">
+                <label class="matrix-chk-label" title="Toggle Buy &amp; Hold TQQQ benchmark on charts">
+                  <input type="checkbox" class="matrix-bench-chk" data-bench-key="TQQQ" ${isTChecked ? "checked" : ""} />
+                  <span class="strat-dot" style="background:#64748B"></span>
+                </label>
+                <div class="matrix-ident-main">
+                  <div class="matrix-ident-header">
+                    <span class="matrix-strat-title" style="color:var(--text-secondary)">Buy &amp; Hold TQQQ (3x Benchmark)</span>
+                  </div>
+                  <div class="matrix-tag-row">
+                    <span class="roster-tag rtag-fam">Passive 3x Baseline</span>
+                  </div>
+                  <div class="matrix-obj-block">
+                    <div class="matrix-obj-copy">Unhedged passive 100% TQQQ exposure across all volatility regimes.</div>
+                  </div>
+                </div>
               </div>
             </td>
             ${renderHoldingStateHtml({ isBenchmark: true, key: "TQQQ" }, curIdx)}
@@ -1163,6 +1860,7 @@
             <td class="num" style="color:var(--text-muted)">—</td>
             <td class="num">${bmT.sharpe.toFixed(2)}</td>
             <td class="num">${bmT.calmar.toFixed(2)}</td>
+            ${renderExtendedMetricCells(bmT)}
             <td class="num">0<div class="sub-block-stat">0.0/yr</div></td>
             <td class="num">100/0/0%</td>
             <td class="num">${fmtPct(bmT.cagr_h1, 1)}<div class="sub-block-stat">${fmtPct(bmT.cagr_h2, 1)}</div></td>
@@ -1183,6 +1881,10 @@
           avg_loss: null,
           sharpe: bmT.sharpe,
           calmar: bmT.calmar,
+          burke: bmT.burke,
+          martin: bmT.martin,
+          cagr_ex_top_n: bmT.cagr_ex_top_n,
+          cagr_ex_best_year: bmT.cagr_ex_best_year,
           switches: 0,
           pct_tqqq: 100.0,
           cagr_h2: bmT.cagr_h2,
@@ -1194,7 +1896,8 @@
     }
 
     // Append QQQ Buy & Hold Benchmark Row (Computed dynamically for active window)
-    if (state.visibleBenchmarks.QQQ && state.raw.benchmarks && state.raw.benchmarks.QQQ) {
+    if (showBenchInMatrix("QQQ")) {
+      const isQChecked = Boolean(state.visibleBenchmarks.QQQ);
       const bmQ = computeWindowMetrics(state.raw.benchmarks.QQQ.eq, state.raw.benchmarks.QQQ.dd, null, sIdx, eIdx);
       const retSignQ = bmQ.total_return_pct >= 0 ? "+" : "";
       const retClsQ = bmQ.total_return_pct >= 0 ? "pos-val" : "neg-val";
@@ -1202,11 +1905,24 @@
 
       rowItems.push({
         html: `
-          <tr class="kpi-row" data-benchmark="QQQ">
-            <td>
-              <div class="strat-cell-inner">
-                <span class="strat-dot" style="background:#38BDF8;border:1px dashed #38BDF8"></span>
-                <span style="color:var(--text-secondary)">Buy &amp; Hold QQQ (1x Benchmark)</span>
+          <tr class="kpi-row ${!isQChecked ? "is-unchecked" : ""}" data-benchmark="QQQ">
+            <td class="matrix-strat-cell">
+              <div class="matrix-ident-wrap">
+                <label class="matrix-chk-label" title="Toggle Buy &amp; Hold QQQ benchmark on charts">
+                  <input type="checkbox" class="matrix-bench-chk" data-bench-key="QQQ" ${isQChecked ? "checked" : ""} />
+                  <span class="strat-dot" style="background:#38BDF8;border:1px dashed #38BDF8"></span>
+                </label>
+                <div class="matrix-ident-main">
+                  <div class="matrix-ident-header">
+                    <span class="matrix-strat-title" style="color:var(--text-secondary)">Buy &amp; Hold QQQ (1x Benchmark)</span>
+                  </div>
+                  <div class="matrix-tag-row">
+                    <span class="roster-tag rtag-fam">Passive 1x Baseline</span>
+                  </div>
+                  <div class="matrix-obj-block">
+                    <div class="matrix-obj-copy">Unleveraged passive 100% Nasdaq-100 index benchmark.</div>
+                  </div>
+                </div>
               </div>
             </td>
             ${renderHoldingStateHtml({ isBenchmark: true, key: "QQQ" }, curIdx)}
@@ -1219,6 +1935,7 @@
             <td class="num" style="color:var(--text-muted)">—</td>
             <td class="num">${bmQ.sharpe.toFixed(2)}</td>
             <td class="num">${bmQ.calmar.toFixed(2)}</td>
+            ${renderExtendedMetricCells(bmQ)}
             <td class="num">0<div class="sub-block-stat">0.0/yr</div></td>
             <td class="num" style="color:var(--text-muted)">100% QQQ</td>
             <td class="num">${fmtPct(bmQ.cagr_h1, 1)}<div class="sub-block-stat">${fmtPct(bmQ.cagr_h2, 1)}</div></td>
@@ -1239,6 +1956,10 @@
           avg_loss: null,
           sharpe: bmQ.sharpe,
           calmar: bmQ.calmar,
+          burke: bmQ.burke,
+          martin: bmQ.martin,
+          cagr_ex_top_n: bmQ.cagr_ex_top_n,
+          cagr_ex_best_year: bmQ.cagr_ex_best_year,
           switches: 0,
           pct_tqqq: null,
           cagr_h2: bmQ.cagr_h2,
@@ -1270,27 +1991,84 @@
     updateKpiSortHeaderIndicators();
 
     if (rowItems.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="17" class="loading-cell">No strategies or benchmarks selected — use Dashboard Strategy Selector above to pick rows to compare.</td></tr>`;
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="21" class="loading-cell">
+            No strategies match the current search or filter scope.
+            <button type="button" class="roster-mini-btn" id="matrixEmptyResetBtn" style="margin-left:8px;">Reset Search &amp; Filters</button>
+          </td>
+        </tr>`;
+      document.getElementById("matrixEmptyResetBtn")?.addEventListener("click", resetRosterFilters);
     } else {
       tbody.innerHTML = rowItems.map((r) => r.html).join("");
     }
 
-    tbody.querySelectorAll("tr[data-strat-key]").forEach((tr) => {
-      tr.addEventListener("click", () => {
-        const key = tr.getAttribute("data-strat-key");
+    tbody.querySelectorAll(".matrix-strat-chk").forEach((chk) => {
+      chk.addEventListener("click", (e) => e.stopPropagation());
+      chk.addEventListener("change", (e) => {
+        e.stopPropagation();
+        const key = e.target.getAttribute("data-strat-key");
+        toggleStrategyVisibility(key, Boolean(e.target.checked));
+      });
+    });
+
+    tbody.querySelectorAll(".matrix-bench-chk").forEach((chk) => {
+      chk.addEventListener("click", (e) => e.stopPropagation());
+      chk.addEventListener("change", (e) => {
+        e.stopPropagation();
+        const bKey = e.target.getAttribute("data-bench-key");
+        state.visibleBenchmarks[bKey] = Boolean(e.target.checked);
+        if (state.visibleStratKeys && state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ) {
+          state.rosterPreset = "tqqq_only";
+        } else if (state.rosterPreset === "tqqq_only") {
+          state.rosterPreset = "custom";
+        }
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    });
+
+    tbody.querySelectorAll(".matrix-focus-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const key = btn.getAttribute("data-focus-key");
+        const allBase = state.raw ? state.raw.strategies : [];
+        if (!state.visibleStratKeys) {
+          state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+        }
+        if (key !== "2state_custom") {
+          state.visibleStratKeys.add(key);
+          state.rosterPreset = state.visibleStratKeys.size === allBase.length ? "all" : "custom";
+          saveRosterPrefs();
+        }
+        state.inspectKey = key;
         setFocusStrategy(key);
       });
     });
 
-    renderKpiBlockSummary(state.focusKey);
+    tbody.querySelectorAll("tr[data-strat-key]").forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("input, button, label, .clickable-sleeve-pill")) return;
+        const key = tr.getAttribute("data-strat-key");
+        state.inspectKey = key;
+        const isChecked = key === "2state_custom" || !state.visibleStratKeys || state.visibleStratKeys.has(key);
+        if (isChecked) {
+          setFocusStrategy(key);
+        } else {
+          renderKpiMatrix();
+        }
+      });
+    });
+
+    renderKpiBlockSummary(state.inspectKey || state.focusKey);
   }
 
   function renderKpiBlockSummary(stratKey) {
     const el = document.getElementById("kpiBlockSummaryStrip");
     if (!el || !state.raw) return;
-    const s = getStrategyByKey(stratKey || state.focusKey);
+    const s = getAnyStrategyByKey(stratKey || state.focusKey);
     if (!s) {
-      el.innerHTML = `<div style="padding:6px 12px;font-size:11.5px;color:var(--text-muted);">Buy &amp; Hold baseline mode active — expand <strong>Dashboard Strategy Selector</strong> above to re-add or compare active switching strategies.</div>`;
+      el.innerHTML = `<div style="padding:6px 12px;font-size:11.5px;color:var(--text-muted);">Buy &amp; Hold baseline mode active — check any strategy row above to plot it on the charts.</div>`;
       return;
     }
     const sIdx = state.startIdx !== null && state.startIdx !== undefined ? state.startIdx : 0;
@@ -1389,6 +2167,7 @@
     if (badge && foc) {
       badge.textContent = `Focus Switch Markers: ${foc.label}`;
     }
+    renderStrategyRoster();
     renderKpiMatrix();
     renderRibbonLabels();
     renderCursorBlockTable();
@@ -2675,18 +3454,67 @@
       updatePeriodIndices();
     });
 
-    // Collapsible Strategy Roster Selector
-    const rosterToggleBtn = document.getElementById("toggleRosterBtn");
-    const rosterDrawer = document.getElementById("strategyRosterDrawer");
-    if (rosterToggleBtn && rosterDrawer) {
-      rosterToggleBtn.addEventListener("click", () => {
-        state.rosterOpen = !state.rosterOpen;
-        rosterToggleBtn.setAttribute("aria-expanded", String(state.rosterOpen));
-        if (state.rosterOpen) {
-          rosterDrawer.removeAttribute("hidden");
-        } else {
-          rosterDrawer.setAttribute("hidden", "");
+    // Workbench Primary Mode Tabs (Regime Telemetry & Charts <-> Backtest & Strategy Selector)
+    const wbTabBtns = Array.from(document.querySelectorAll("[data-wb-tab]"));
+    wbTabBtns.forEach((btn, idx) => {
+      btn.addEventListener("click", () => {
+        setWorkbenchTab(btn.getAttribute("data-wb-tab"));
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
+          e.preventDefault();
+          let nextIdx = idx;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % wbTabBtns.length;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + wbTabBtns.length) % wbTabBtns.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = wbTabBtns.length - 1;
+          const targetBtn = wbTabBtns[nextIdx];
+          if (targetBtn) {
+            setWorkbenchTab(targetBtn.getAttribute("data-wb-tab"));
+            targetBtn.focus();
+          }
         }
+      });
+    });
+
+    document.getElementById("wbQuickSwitchTabBtn")?.addEventListener("click", () => {
+      setWorkbenchTab(state.activeTab === "backtest" ? "telemetry" : "backtest");
+    });
+
+    document.querySelectorAll("[data-matrix-scope]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.matrixScope = btn.getAttribute("data-matrix-scope") || "all";
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+    });
+
+    document.getElementById("toggleMatrixObjectivesBtn")?.addEventListener("click", () => {
+      state.showMatrixObjectives = !state.showMatrixObjectives;
+      renderStrategyRoster();
+      renderKpiMatrix();
+    });
+
+    const kpiSelectAllChk = document.getElementById("kpiSelectAllChk");
+    if (kpiSelectAllChk) {
+      kpiSelectAllChk.addEventListener("click", (e) => e.stopPropagation());
+      kpiSelectAllChk.addEventListener("change", (e) => {
+        e.stopPropagation();
+        const shouldCheck = Boolean(e.target.checked);
+        const allBase = state.raw ? state.raw.strategies : [];
+        if (!state.visibleStratKeys) {
+          state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+        }
+        getFilteredSortedRosterStrategies().forEach(({ s }) => {
+          if (s.key === "2state_custom") return;
+          if (shouldCheck) state.visibleStratKeys.add(s.key);
+          else state.visibleStratKeys.delete(s.key);
+        });
+        state.rosterPreset = state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ
+          ? "tqqq_only"
+          : (state.visibleStratKeys.size === allBase.length ? "all" : "custom");
+        saveRosterPrefs();
+        refreshDashboardViews();
       });
     }
 
@@ -2696,9 +3524,167 @@
       });
     });
 
+    const rosterSearchInput = document.getElementById("rosterSearchInput");
+    if (rosterSearchInput) {
+      rosterSearchInput.addEventListener("input", (e) => {
+        state.rosterSearch = e.target.value || "";
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+      rosterSearchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if (state.rosterSearch) {
+            state.rosterSearch = "";
+            rosterSearchInput.value = "";
+            renderStrategyRoster();
+            renderKpiMatrix();
+          } else {
+            rosterSearchInput.blur();
+          }
+        }
+      });
+    }
+
+    const rosterSearchClear = document.getElementById("rosterSearchClear");
+    if (rosterSearchClear && rosterSearchInput) {
+      rosterSearchClear.addEventListener("click", () => {
+        state.rosterSearch = "";
+        rosterSearchInput.value = "";
+        renderStrategyRoster();
+        renderKpiMatrix();
+        rosterSearchInput.focus();
+      });
+    }
+
+    const rosterFamilySelect = document.getElementById("rosterFamilySelect");
+    if (rosterFamilySelect) {
+      rosterFamilySelect.addEventListener("change", (e) => {
+        state.rosterFamilyFilter = e.target.value || "all";
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+    }
+
+    const SORT_SELECT_TO_KPI = {
+      default: { col: null, dir: "desc" },
+      calmar: { col: "calmar", dir: "desc" },
+      martin: { col: "martin", dir: "desc" },
+      burke: { col: "burke", dir: "desc" },
+      cagr: { col: "cagr", dir: "desc" },
+      cagr_ex_best_year: { col: "cagr_ex_best_year", dir: "desc" },
+      sharpe: { col: "sharpe", dir: "desc" },
+      mdd: { col: "max_dd", dir: "desc" },
+      turnover: { col: "switches", dir: "asc" },
+      name: { col: "label", dir: "asc" },
+    };
+
+    const rosterSortSelect = document.getElementById("rosterSortSelect");
+    if (rosterSortSelect) {
+      rosterSortSelect.addEventListener("change", (e) => {
+        const val = e.target.value || "default";
+        state.rosterSort = val;
+        state.kpiSort = { ...(SORT_SELECT_TO_KPI[val] || SORT_SELECT_TO_KPI.default) };
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+    }
+
+    document.querySelectorAll("[data-roster-defense]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.rosterDefenseFilter = btn.getAttribute("data-roster-defense") || "all";
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+    });
+
+    document.querySelectorAll("[data-roster-holding]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.rosterHoldingFilter = btn.getAttribute("data-roster-holding") || "all";
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+    });
+
+    document.querySelectorAll("[data-roster-structure]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.rosterStructureFilter = btn.getAttribute("data-roster-structure") || "all";
+        renderStrategyRoster();
+        renderKpiMatrix();
+      });
+    });
+
+    const rosterResetFiltersBtn = document.getElementById("rosterResetFiltersBtn");
+    if (rosterResetFiltersBtn) {
+      rosterResetFiltersBtn.addEventListener("click", resetRosterFilters);
+    }
+
+    const rosterSelectShownBtn = document.getElementById("rosterSelectShownBtn");
+    if (rosterSelectShownBtn) {
+      rosterSelectShownBtn.addEventListener("click", () => {
+        const allBase = state.raw ? state.raw.strategies : [];
+        if (!state.visibleStratKeys) state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+        getFilteredSortedRosterStrategies().forEach(({ s }) => state.visibleStratKeys.add(s.key));
+        state.rosterPreset = state.visibleStratKeys.size === allBase.length ? "all" : "custom";
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    }
+
+    const rosterOnlyShownBtn = document.getElementById("rosterOnlyShownBtn");
+    if (rosterOnlyShownBtn) {
+      rosterOnlyShownBtn.addEventListener("click", () => {
+        const shown = getFilteredSortedRosterStrategies().map(({ s }) => s.key);
+        state.visibleStratKeys = new Set(shown);
+        state.rosterPreset = shown.length === 0 ? "tqqq_only" : "custom";
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    }
+
+    const rosterHideShownBtn = document.getElementById("rosterHideShownBtn");
+    if (rosterHideShownBtn) {
+      rosterHideShownBtn.addEventListener("click", () => {
+        const allBase = state.raw ? state.raw.strategies : [];
+        if (!state.visibleStratKeys) state.visibleStratKeys = new Set(allBase.map((s) => s.key));
+        getFilteredSortedRosterStrategies().forEach(({ s }) => state.visibleStratKeys.delete(s.key));
+        state.rosterPreset = state.visibleStratKeys.size === 0 ? "tqqq_only" : "custom";
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    }
+
+    document.querySelectorAll(".roster-bench-chk").forEach((chk) => {
+      chk.addEventListener("change", (e) => {
+        const bKey = e.target.getAttribute("data-bench-key");
+        state.visibleBenchmarks[bKey] = Boolean(e.target.checked);
+        if (state.visibleStratKeys && state.visibleStratKeys.size === 0 && state.visibleBenchmarks.TQQQ && !state.visibleBenchmarks.QQQ) {
+          state.rosterPreset = "tqqq_only";
+        } else if (state.rosterPreset === "tqqq_only") {
+          state.rosterPreset = "custom";
+        }
+        saveRosterPrefs();
+        refreshDashboardViews();
+      });
+    });
+
+    // Inline Top-N Day Exclusion selector inside KPI Matrix header
+    const kpiTopNSelect = document.getElementById("kpiTopNSelect");
+    if (kpiTopNSelect) {
+      ["click", "mousedown", "keydown"].forEach((evt) => {
+        kpiTopNSelect.addEventListener(evt, (e) => e.stopPropagation());
+      });
+      kpiTopNSelect.addEventListener("change", (e) => {
+        e.stopPropagation();
+        const val = parseInt(e.target.value, 10);
+        state.topNExclude = Number.isFinite(val) && val > 0 ? val : 10;
+        renderKpiMatrix();
+      });
+    }
+
     // Sortable KPI Matrix Table Column Headers & Name Sort Button
     document.querySelectorAll("#kpiMatrixTable [data-sort-col]").forEach((el) => {
       const handleSort = (e) => {
+        if (e && e.target && e.target.closest("select")) return;
         if (e) e.stopPropagation();
         const col = el.getAttribute("data-sort-col");
         if (!col) return;
@@ -2710,6 +3696,12 @@
         } else {
           state.kpiSort = { col: null, dir: "desc" };
         }
+        const matchOpt = Object.entries(SORT_SELECT_TO_KPI).find(
+          ([, cfg]) => cfg.col === state.kpiSort.col && cfg.dir === state.kpiSort.dir
+        );
+        state.rosterSort = matchOpt ? matchOpt[0] : "default";
+        if (rosterSortSelect) rosterSortSelect.value = state.rosterSort;
+        renderStrategyRoster();
         renderKpiMatrix();
       };
       el.addEventListener("click", handleSort);
@@ -2799,6 +3791,7 @@
         payload.use_rsi_entry = form.elements["use_rsi_entry"] ? form.elements["use_rsi_entry"].checked : false;
         payload.use_spy50_exit = form.elements["use_spy50_exit"] ? form.elements["use_spy50_exit"].checked : false;
         payload.use_flight_safety_exit = form.elements["use_flight_safety_exit"] ? form.elements["use_flight_safety_exit"].checked : false;
+        payload.use_caution_gear = form.elements["use_caution_gear"] ? form.elements["use_caution_gear"].checked : false;
         try {
           const res = await fetch("/api/backtest", {
             method: "POST",
@@ -3673,7 +4666,9 @@
 
   async function init() {
     bindEvents();
+    setWorkbenchTab(state.activeTab);
     await loadAndRenderTelemetry(false);
+    setWorkbenchTab(state.activeTab);
 
     // Poll /api/status periodically to sync open browser tabs when the server's 6-hour auto-refresh completes
     setInterval(async () => {

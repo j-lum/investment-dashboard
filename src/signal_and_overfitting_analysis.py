@@ -47,6 +47,7 @@ from src.synthetic_generator import build_extended_market_data
 from src.tqqq_def_2step_backtest import (
     ANNUALIZE,
     compute_defensive_picks,
+    compute_full_risk_telemetry,
     compute_metrics_numba,
     download_market_data,
     precompute_signal_features,
@@ -364,6 +365,9 @@ def run_full_analysis():
         # 6. Crisis vs Bull Regime Invariance
         reg_disc = evaluate_regime_discrepancy(dates, eq, tqqq_eq, s_idx)
 
+        # 7. Burke, Martin (UPI), Top-N Day & Best-Year Exclusion CAGR
+        ext_r = compute_full_risk_telemetry(eq, dates[loc0:], top_n=10)
+
         results.append({
             "key": key,
             "name": name,
@@ -374,6 +378,12 @@ def run_full_analysis():
             "max_dd_%": round(mdd, 2),
             "sharpe": round(sharpe, 2),
             "calmar": round(calmar, 2),
+            "burke": ext_r["burke"],
+            "martin": ext_r["martin"],
+            "ulcer_index_%": ext_r["ulcer_index_pct"],
+            "cagr_ex_top10_%": ext_r["cagr_ex_top10_pct"],
+            "cagr_ex_best_yr_%": ext_r["cagr_ex_best_year_pct"],
+            "best_year": ext_r["best_year"],
             "switches_per_yr": t_per_yr,
             # Bootstrap
             "boot_p5_cagr": boot["boot_cagr_p5"],

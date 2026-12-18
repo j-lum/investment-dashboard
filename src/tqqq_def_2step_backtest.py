@@ -37,8 +37,8 @@ SIGNAL_TREND = "SPY"
 CREDIT_HY = "HYG"
 CREDIT_IG = "LQD"
 DEFENSIVE_SLEEVE = ["TLT", "GLD", "XLU", "XLE"]
-CASH_TICKER = "BIL"
-ALL_TICKERS = [SIGNAL_EQUITY, SIGNAL_TREND, CREDIT_HY, CREDIT_IG] + DEFENSIVE_SLEEVE + [RISK_ON_3X, RISK_ON_2X, CASH_TICKER]
+CASH_TICKER = "SGOV"
+ALL_TICKERS = [SIGNAL_EQUITY, SIGNAL_TREND, CREDIT_HY, CREDIT_IG] + DEFENSIVE_SLEEVE + [RISK_ON_3X, RISK_ON_2X, "BIL", CASH_TICKER]
 
 HISTORY_START = "2018-01-01"
 ANNUALIZE = 252
@@ -138,9 +138,9 @@ def download_market_data(
             try:
                 px_adj = pd.read_csv(close_file, index_col=0, parse_dates=True)
                 px_open_adj = pd.read_csv(open_file, index_col=0, parse_dates=True)
-                req_global = {"UPRO", "SSO", "EFA", "EEM", "EWJ", "IEF", "XLP"}
+                req_global = {"UPRO", "SSO", "EFA", "EEM", "EWJ", "IEF", "XLP", "SGOV"}
                 if use_extended and not req_global.issubset(set(px_adj.columns)):
-                    print("[MarketData] Expanding cached extended dataset with Global ETFs (UPRO, SSO, EFA, EEM, EWJ, IEF, XLP)...")
+                    print("[MarketData] Expanding cached extended dataset with Global ETFs & SGOV...")
                 else:
                     if start_date or end_date:
                         px_adj = px_adj.loc[start_date:end_date]
@@ -207,14 +207,17 @@ def compute_defensive_picks(
     rank_by: str = "mom_long",
 ) -> Tuple[np.ndarray, List[str]]:
     """
-    Vectorized daily top defensive asset selection across TLT, GLD, XLU, XLE, falling back to BIL.
+    Vectorized daily top defensive asset selection across TLT, GLD, XLU, XLE, and SGOV
+    (with SGOV both actively ranked as a defensive sleeve and serving as cash fallback).
     Returns:
       - pick_idx: int32 array of length N giving the column index in `asset_names` selected at each session close.
-      - asset_names: ['TQQQ', 'QLD', 'TLT', 'GLD', 'XLU', 'XLE', 'BIL']
+      - asset_names: ['TQQQ', 'QLD', 'TLT', 'GLD', 'XLU', 'XLE', 'SGOV'] (falls back to 'BIL' if 'SGOV' absent)
     """
-    asset_names = [RISK_ON_3X, RISK_ON_2X] + DEFENSIVE_SLEEVE + [CASH_TICKER]
+    cash_col = CASH_TICKER if CASH_TICKER in px_c.columns else "BIL"
+    ranked_def = DEFENSIVE_SLEEVE + [cash_col]
+    asset_names = [RISK_ON_3X, RISK_ON_2X] + ranked_def
     n = len(px_c)
-    def_prices = px_c[DEFENSIVE_SLEEVE].values  # shape (n, 4)
+    def_prices = px_c[ranked_def].values  # shape (n, 5): TLT, GLD, XLU, XLE, SGOV
 
     mom_long = np.full_like(def_prices, -999.0)
     mom_short = np.full_like(def_prices, -999.0)
@@ -234,10 +237,10 @@ def compute_defensive_picks(
     else:
         score = np.where(qualifies, mom_long, -1e9)
 
-    best_def_col = np.argmax(score, axis=1)  # 0..3 corresponding to TLT, GLD, XLU, XLE
+    best_def_col = np.argmax(score, axis=1)  # 0..4 corresponding to TLT, GLD, XLU, XLE, SGOV
     any_qual = qualifies.any(axis=1)
 
-    # Map to asset_names index: TQQQ=0, QLD=1, TLT=2, GLD=3, XLU=4, XLE=5, BIL=6
+    # Map to asset_names index: TQQQ=0, QLD=1, TLT=2, GLD=3, XLU=4, XLE=5, SGOV=6
     pick_idx = np.where(any_qual, best_def_col + 2, 6).astype(np.int32)
     return pick_idx, asset_names
 
@@ -741,6 +744,151 @@ def compute_metrics_numba(eq: np.ndarray, n_transitions: int) -> Tuple[float, fl
     sortino = (mean_r / downside_std) * math.sqrt(252.0) if downside_std > 1e-12 else 0.0
     calmar = cagr / abs(max_dd) if max_dd < -1e-9 else 0.0
     return total_ret, cagr, max_dd, sharpe, sortino, calmar
+
+
+@njit(cache=True)
+def compute_extended_risk_metrics_numba(
+    eq: np.ndarray, top_n: int = 10
+) -> Tuple[float, float, float, float]:
+    """
+    Compute drawdown-pain and outlier-robustness backtest metrics:
+      1. Burke Ratio (`burke`): `CAGR_dec / sqrt(sum(d_k^2))` across all distinct peak-to-peak
+         drawdown episodes `d_k` (decimal depth). Penalizes both depth and frequency of drawdowns.
+      2. Martin Ratio / Ulcer Performance Index (`martin`): `CAGR_% / UlcerIndex_%`, where
+         `UlcerIndex_% = sqrt(mean(dd_%^2))`. Penalizes depth and duration of drawdowns.
+      3. Ulcer Index (`ulcer_index_pct`): root-mean-square percentage underwater drawdown.
+      4. Top-N Day Exclusion CAGR (`cagr_ex_top_n_pct`): annualized CAGR over the full time span
+         after zeroing out the `top_n` highest single-day positive returns.
+    """
+    m = len(eq)
+    if m <= 1:
+        return 0.0, 0.0, 0.0, 0.0
+
+    cagr_dec = (eq[-1] / eq[0]) ** (252.0 / (m - 1)) - 1.0
+    cagr_pct = cagr_dec * 100.0
+
+    peak = eq[0]
+    ui_sq_sum = 0.0
+    burke_sq_sum = 0.0
+    in_dd = False
+    cur_episode_max_dd = 0.0  # positive decimal
+
+    rets = np.empty(m - 1, dtype=np.float64)
+    for i in range(m):
+        v = eq[i]
+        if v >= peak:
+            if in_dd:
+                burke_sq_sum += cur_episode_max_dd * cur_episode_max_dd
+                in_dd = False
+                cur_episode_max_dd = 0.0
+            peak = v
+            dd_dec = 0.0
+        else:
+            dd_dec = (peak - v) / peak  # positive decimal
+            in_dd = True
+            if dd_dec > cur_episode_max_dd:
+                cur_episode_max_dd = dd_dec
+
+        dd_pct = dd_dec * 100.0
+        ui_sq_sum += dd_pct * dd_pct
+        if i > 0:
+            rets[i - 1] = eq[i] / eq[i - 1] - 1.0
+
+    if in_dd and cur_episode_max_dd > 0.0:
+        burke_sq_sum += cur_episode_max_dd * cur_episode_max_dd
+
+    ulcer_index_pct = math.sqrt(ui_sq_sum / m)
+    martin = cagr_pct / ulcer_index_pct if ulcer_index_pct > 1e-9 else 0.0
+    burke = cagr_dec / math.sqrt(burke_sq_sum) if burke_sq_sum > 1e-12 else 0.0
+
+    # Top-N best positive daily return exclusion (keep full calendar span (m-1)/252 years)
+    k = top_n if top_n > 0 else 0
+    if k >= m - 1:
+        k = max(0, m - 2)
+    sorted_r = np.sort(rets)  # ascending
+    # Exclude up to k largest returns (only if strictly positive)
+    cutoff_idx = (m - 1) - k
+    prod = 1.0
+    for j in range(m - 1):
+        r_val = sorted_r[j]
+        if j >= cutoff_idx and r_val > 0.0:
+            continue
+        prod *= (1.0 + r_val)
+    cagr_ex_top_n = ((prod ** (252.0 / (m - 1))) - 1.0) * 100.0 if prod > 1e-12 else -100.0
+
+    return burke, martin, ulcer_index_pct, cagr_ex_top_n
+
+
+def compute_best_year_exclusion_cagr(
+    eq: np.ndarray, dates: List[str]
+) -> Dict[str, Any]:
+    """
+    Compute annualized CAGR after removing the single highest-returning calendar year
+    from the equity curve (annualizing over the remaining trading days).
+    Returns `{'cagr_ex_best_year': float|None, 'best_year': str|None, 'best_year_ret_pct': float|None}`.
+    """
+    m = len(eq)
+    if m <= 2 or not dates or len(dates) != m:
+        return {"cagr_ex_best_year": None, "best_year": None, "best_year_ret_pct": None}
+
+    rets = eq[1:] / eq[:-1] - 1.0
+    years = [str(d)[:4] for d in dates[1:]]
+
+    yr_prod: Dict[str, float] = {}
+    yr_cnt: Dict[str, int] = {}
+    for r, y in zip(rets, years):
+        yr_prod[y] = yr_prod.get(y, 1.0) * (1.0 + float(r))
+        yr_cnt[y] = yr_cnt.get(y, 0) + 1
+
+    if len(yr_prod) < 2:
+        return {"cagr_ex_best_year": None, "best_year": None, "best_year_ret_pct": None}
+
+    best_yr = max(yr_prod.keys(), key=lambda y: yr_prod[y])
+    best_yr_ret = (yr_prod[best_yr] - 1.0) * 100.0
+
+    rem_prod = 1.0
+    rem_days = 0
+    for y, p in yr_prod.items():
+        if y == best_yr:
+            continue
+        rem_prod *= p
+        rem_days += yr_cnt[y]
+
+    if rem_days < 2 or rem_prod <= 1e-12:
+        cagr_ex = -100.0 if rem_days >= 2 else None
+    else:
+        cagr_ex = ((rem_prod ** (252.0 / rem_days)) - 1.0) * 100.0
+
+    return {
+        "cagr_ex_best_year": round(float(cagr_ex), 2) if cagr_ex is not None else None,
+        "best_year": best_yr,
+        "best_year_ret_pct": round(float(best_yr_ret), 2),
+    }
+
+
+def compute_full_risk_telemetry(
+    eq: np.ndarray, dates: List[str], top_n: int = 10
+) -> Dict[str, Any]:
+    """Compute Burke, Martin (UPI), Ulcer Index, Top-5/10/20 Day Exclusion CAGR, and Best-Year Exclusion CAGR."""
+    eq_arr = np.asarray(eq, dtype=np.float64)
+    burke, martin, ui_pct, ex_top_n = compute_extended_risk_metrics_numba(eq_arr, top_n)
+    _, _, _, ex_top5 = compute_extended_risk_metrics_numba(eq_arr, 5)
+    _, _, _, ex_top10 = compute_extended_risk_metrics_numba(eq_arr, 10)
+    _, _, _, ex_top20 = compute_extended_risk_metrics_numba(eq_arr, 20)
+    by_res = compute_best_year_exclusion_cagr(eq_arr, dates)
+    return {
+        "burke": round(float(burke), 2),
+        "martin": round(float(martin), 2),
+        "ulcer_index_pct": round(float(ui_pct), 2),
+        "cagr_ex_top5_pct": round(float(ex_top5), 2),
+        "cagr_ex_top10_pct": round(float(ex_top10), 2),
+        "cagr_ex_top20_pct": round(float(ex_top20), 2),
+        "cagr_ex_top_n_pct": round(float(ex_top_n), 2),
+        "top_n": int(top_n),
+        "cagr_ex_best_year_pct": by_res["cagr_ex_best_year"],
+        "best_year": by_res["best_year"],
+        "best_year_ret_pct": by_res["best_year_ret_pct"],
+    }
 
 
 @njit(cache=True)

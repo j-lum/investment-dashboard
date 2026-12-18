@@ -236,12 +236,51 @@
             </label>
           </fieldset>
 
+          <fieldset class="param-group">
+            <legend class="group-legend">Multi-Asset Basket (K=1..5) &amp; In-State %</legend>
+            <label class="param-row" for="inp_basket_k">
+              <span>Assets / State (K)</span>
+              <select id="inp_basket_k" name="basket_k_assets">
+                <option value="1">1 Asset / State (Single)</option>
+                <option value="2">2 Assets / State (K=2)</option>
+                <option value="3" selected>3 Assets / State (K=3 · G1)</option>
+                <option value="4">4 Assets / State (K=4 · G2)</option>
+                <option value="5">5 Assets / State (K=5)</option>
+              </select>
+            </label>
+            <label class="param-row" for="inp_basket_mode">
+              <span>In-State % Mode</span>
+              <select id="inp_basket_mode" name="basket_weight_mode">
+                <option value="0" selected>Dynamic Signal-Adaptive %</option>
+                <option value="1">Custom Leader / Satellite %</option>
+                <option value="2">Equal-Weight (1/K) %</option>
+                <option value="3">Inverse-Vol Parity (1/Vol) %</option>
+              </select>
+            </label>
+            <label class="param-row" for="inp_risk_leader_pct" title="When Custom Leader / Satellite % is active: % allocated to #1 Risk-On asset (remaining % split across #2..#K qualifying growth/global assets)">
+              <span>Risk-On #1 Leader (%)</span>
+              <input type="number" id="inp_risk_leader_pct" name="risk_leader_pct" value="70" min="30" max="96" step="2" />
+            </label>
+            <label class="param-row" for="inp_caution_growth_pct" title="When Custom Leader / Satellite % is active: % allocated to #1 Caution 2x asset (remaining % split across #2..#K stabilizers)">
+              <span>Caution #1 Leader (%)</span>
+              <input type="number" id="inp_caution_growth_pct" name="caution_growth_pct" value="65" min="30" max="95" step="2" />
+            </label>
+            <label class="param-row" for="inp_def_leader_pct" title="When Custom Leader / Satellite % is active: % allocated to #1 Defensive ETF (remaining % split across #2..#K qualifying defensive ETFs)">
+              <span>Defensive #1 Leader (%)</span>
+              <input type="number" id="inp_def_leader_pct" name="def_leader_pct" value="55" min="30" max="96" step="2" />
+            </label>
+            <label class="param-row" for="inp_use_caution_gear">
+              <span>3-State All-Weather Caution Gear</span>
+              <input type="checkbox" id="inp_use_caution_gear" name="use_caution_gear" value="true" />
+            </label>
+          </fieldset>
+
           <div class="rail-actions">
             <button type="submit" class="btn-primary" id="runCustomBtn">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                 <path d="M2.5 1.5L10 6L2.5 10.5V1.5Z" fill="currentColor" />
               </svg>
-              Simulate Custom 2-State
+              Simulate Custom Strategy
             </button>
             <button type="button" class="btn-secondary" id="clearCustomBtn" hidden>Clear Custom Overlay</button>
           </div>
@@ -267,87 +306,262 @@
 
       <!-- Main Right Telemetry Workspace -->
       <main class="telemetry-workspace">
-        <!-- Collapsible Strategy Roster & Dashboard Filter -->
-        <section class="strategy-roster-section" id="strategyRosterSection" aria-label="Dashboard strategy selector">
-          <div class="roster-header-bar">
-            <button type="button" class="roster-toggle-btn" id="toggleRosterBtn" aria-expanded="false" aria-controls="strategyRosterDrawer">
-              <svg class="roster-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 6 15 12 9 18"></polyline></svg>
-              <span class="roster-title">Dashboard Strategy Selector</span>
-              <span class="roster-count-badge" id="rosterActiveBadge">13 / 13 Strategies</span>
+        <!-- Workbench Primary Mode Tab Bar -->
+        <div class="wb-tabbar" aria-label="Workbench workspace navigation">
+          <div class="wb-tablist-wrap">
+            <div class="wb-tablist" role="tablist" aria-label="Workbench views">
+              <button
+                type="button"
+                class="wb-tab active"
+                id="wbTabTelemetry"
+                role="tab"
+                aria-selected="true"
+                aria-controls="wbPanelTelemetry"
+                data-wb-tab="telemetry"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M1.5 12.5L5.5 8L8.5 10.5L14.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M1.5 3.5H14.5" stroke-opacity="0.45" />
+                </svg>
+                <span>Regime Telemetry &amp; Charts</span>
+                <span class="wb-tab-badge" id="rosterActiveBadge">Loading...</span>
+              </button>
+              <button
+                type="button"
+                class="wb-tab"
+                id="wbTabBacktest"
+                role="tab"
+                aria-selected="false"
+                aria-controls="wbPanelBacktest"
+                tabindex="-1"
+                data-wb-tab="backtest"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                  <path d="M1.5 6H14.5M5.5 6V13.5" />
+                </svg>
+                <span>Backtest &amp; Strategy Selector</span>
+                <span class="wb-tab-badge wb-tab-badge-muted" id="wbCatalogCountBadge">25</span>
+              </button>
+            </div>
+            <div class="roster-live-summary" id="rosterLiveSummary" aria-label="Active strategies current holdings summary"></div>
+          </div>
+
+          <div class="wb-tabbar-actions">
+            <div class="roster-quick-pills" role="group" aria-label="Quick strategy presets">
+              <button type="button" class="roster-preset-btn roster-preset-sgov" data-roster-preset="sgov_cash" title="Show only SGOV Cash-Only defensive strategies (zero defensive rotation whipsaw)">SGOV Cash-Only</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="core" title="Show top recommended strategies across SGOV Cash-Only, Global Baskets, and Dual-Engine Ensembles">Recommended</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="global_basket" title="Show Global Multi-Asset Basket strategies (G1, G2, G3) and Dual-Engine Ensembles (E2, E4)">Global Baskets</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="anti_overfit" title="Show SGOV Cash-Only + Anti-Overfit breakthroughs">Anti-Overfit</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="all" title="Show every strategy in the catalog">All</button>
+              <button type="button" class="roster-preset-btn roster-clear-btn" data-roster-preset="tqqq_only" title="Hide all strategies and compare Buy &amp; Hold TQQQ only">TQQQ Only</button>
+            </div>
+            <button type="button" class="wb-tab-jump-btn" id="wbQuickSwitchTabBtn" title="Open Backtest Matrix &amp; Strategy Selector tab">
+              <span id="wbQuickSwitchTabLabel">Select &amp; Compare All →</span>
             </button>
-            <div class="roster-header-actions">
-              <div class="roster-quick-pills" role="group" aria-label="Quick strategy presets">
-                <button type="button" class="roster-preset-btn" data-roster-preset="global_basket" title="Show the Global Multi-Asset Basket strategies (G1, G2, G3) and Dual-Engine Ensembles (E2, E4)">Global Baskets &amp; Ensembles (5)</button>
-                <button type="button" class="roster-preset-btn" data-roster-preset="anti_overfit" title="Show Global Baskets + Anti-Overfit breakthroughs">Anti-Overfit &amp; Baskets (7)</button>
-                <button type="button" class="roster-preset-btn" data-roster-preset="core" title="Show Global Baskets + Anti-Overfit + Pure Block &amp; Weekly leaders">Recommended (12)</button>
-                <button type="button" class="roster-preset-btn" data-roster-preset="all" title="Show every strategy in the catalog">All (16)</button>
-                <button type="button" class="roster-preset-btn roster-clear-btn" data-roster-preset="tqqq_only" title="Remove all strategies except Buy &amp; Hold TQQQ baseline">Remove All (TQQQ Only)</button>
-              </div>
-            </div>
           </div>
-          <div class="roster-drawer" id="strategyRosterDrawer" hidden>
-            <div class="roster-toolbar">
-              <span class="roster-toolbar-hint">Toggle individual strategies &amp; passive benchmarks displayed across KPI Matrix, Regime Ribbons, Equity Chart &amp; Selectors (auto-saved):</span>
-              <div class="roster-toolbar-btns">
-                <button type="button" class="roster-mini-btn" data-roster-preset="two_state">Binary (TQQQ ↔ DEF)</button>
-                <button type="button" class="roster-mini-btn" data-roster-preset="three_state">Stepped / Dual-Engine</button>
-                <button type="button" class="roster-mini-btn roster-clear-btn" data-roster-preset="tqqq_only">Remove All (Keep TQQQ)</button>
-                <button type="button" class="roster-mini-btn" data-roster-preset="all">Reset All</button>
-              </div>
-            </div>
-            <div class="roster-groups-grid" id="rosterGroupsGrid"></div>
-          </div>
-        </section>
+        </div>
 
-        <!-- Strategy KPI Comparison Matrix Strip -->
-        <section class="kpi-strip-section" aria-label="Strategy performance comparison matrix">
-          <div class="kpi-table-wrap">
-            <table class="kpi-matrix" id="kpiMatrixTable">
-              <thead>
-                <tr>
-                  <th scope="col" id="strategyProfileHeader" class="th-strategy-profile" tabindex="0" role="button" aria-haspopup="dialog" aria-expanded="false" title="Click to view Strategy Architecture, State Transitions &amp; Defensive Sleeve Explainer">
-                    <div class="th-profile-wrap">
-                      <div class="th-profile-title">
-                        <span>Strategy Profile</span>
-                        <span class="th-profile-actions">
-                          <span class="th-explainer-badge">
-                            <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                              <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0-1A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM7.25 7h1.5v4.5h-1.5V7zm.75-2.5a.875.875 0 1 0 0 1.75.875.875 0 0 0 0-1.75z"/>
-                            </svg>
-                            Architecture &amp; Rules
+        <!-- TAB PANEL 2: Unified Backtest Matrix & Strategy Selector -->
+        <div
+          id="wbPanelBacktest"
+          class="wb-tabpanel"
+          role="tabpanel"
+          aria-labelledby="wbTabBacktest"
+          hidden
+        >
+          <section class="strategy-roster-section matrix-selector-deck" id="strategyRosterSection" aria-label="Backtest matrix and strategy selector controls">
+            <!-- Band 1: Search, Family, Sort, Scope & Benchmarks -->
+            <div class="roster-controls-primary">
+              <div class="roster-search-wrap">
+                <svg class="roster-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+                </svg>
+                <label class="sr-only" for="rosterSearchInput">Search strategies by name, ticker, holding, or goal</label>
+                <input
+                  type="search"
+                  id="rosterSearchInput"
+                  class="roster-search-input"
+                  placeholder="Search strategy, holding ticker (SGOV, TQQQ, XLU, TLT), objective, or rule..."
+                  autocomplete="off"
+                />
+                <button type="button" class="roster-search-clear" id="rosterSearchClear" title="Clear search" aria-label="Clear search" hidden>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="roster-select-group">
+                <label class="roster-inline-label" for="rosterFamilySelect">Family</label>
+                <select id="rosterFamilySelect" class="roster-select" aria-label="Filter by strategy family">
+                  <option value="all">All Families</option>
+                </select>
+              </div>
+
+              <div class="roster-select-group">
+                <label class="roster-inline-label" for="rosterSortSelect">Sort</label>
+                <select id="rosterSortSelect" class="roster-select" aria-label="Sort backtest matrix rows">
+                  <option value="default">Catalog Order</option>
+                  <option value="calmar">Calmar (High → Low)</option>
+                  <option value="martin">Martin / UPI (High → Low)</option>
+                  <option value="burke">Burke Ratio (High → Low)</option>
+                  <option value="cagr">CAGR (High → Low)</option>
+                  <option value="cagr_ex_best_year">Ex-Best Yr CAGR (High → Low)</option>
+                  <option value="sharpe">Sharpe (High → Low)</option>
+                  <option value="mdd">Max DD (Shallowest)</option>
+                  <option value="turnover">Turnover (Lowest)</option>
+                  <option value="name">Name (A → Z)</option>
+                </select>
+              </div>
+
+              <div class="control-group matrix-scope-group" role="group" aria-label="Matrix row scope">
+                <button type="button" class="seg-btn active" data-matrix-scope="all" id="matrixScopeAllBtn" title="Show all catalog strategies matching filters so you can check/uncheck rows onto the charts">All Catalog</button>
+                <button type="button" class="seg-btn" data-matrix-scope="selected" id="matrixScopeSelBtn" title="Filter matrix down to only strategies currently checked for the charts">Selected Only</button>
+              </div>
+
+              <button type="button" class="roster-mini-btn active" id="toggleMatrixObjectivesBtn" aria-pressed="true" title="Toggle plain-English strategy objectives &amp; sleeve rules inside the matrix">Objectives: On</button>
+
+              <div class="roster-bench-group" role="group" aria-label="Passive benchmarks">
+                <span class="roster-inline-label">Bench</span>
+                <label class="roster-bench-pill" id="rosterBenchTqqqLabel">
+                  <input type="checkbox" class="roster-bench-chk" data-bench-key="TQQQ" checked />
+                  <span class="roster-chip-dot" style="background:#64748B"></span>
+                  <span>TQQQ</span>
+                </label>
+                <label class="roster-bench-pill" id="rosterBenchQqqLabel">
+                  <input type="checkbox" class="roster-bench-chk" data-bench-key="QQQ" checked />
+                  <span class="roster-chip-dot" style="background:#38BDF8"></span>
+                  <span>QQQ</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Band 2: Faceted Filter Pills & Bulk Actions on Matching Set -->
+            <div class="roster-controls-facets">
+              <div class="roster-facets-left">
+                <div class="roster-facet-group" role="group" aria-label="Filter by defensive sleeve type">
+                  <span class="roster-facet-label">Defense</span>
+                  <button type="button" class="roster-facet-btn active" data-roster-defense="all">All</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="sgov_cash">SGOV Cash-Only</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="global_basket">Global Basket</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="rotating_def">Rotating DEF</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="pure_block">Pure Block</button>
+                </div>
+
+                <div class="roster-facet-group" role="group" aria-label="Filter by current holding state">
+                  <span class="roster-facet-label">Holding Now</span>
+                  <button type="button" class="roster-facet-btn active" data-roster-holding="all">All</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="cash">In Cash (SGOV/BIL)</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="risk_on">In Risk-On</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="def_asset">In DEF Asset</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="switch_pending">Switch Pending</button>
+                </div>
+
+                <div class="roster-facet-group" role="group" aria-label="Filter by state structure">
+                  <span class="roster-facet-label">Structure</span>
+                  <button type="button" class="roster-facet-btn active" data-roster-structure="all">All</button>
+                  <button type="button" class="roster-facet-btn" data-roster-structure="2state">2-State</button>
+                  <button type="button" class="roster-facet-btn" data-roster-structure="3state">3-State</button>
+                  <button type="button" class="roster-facet-btn" data-roster-structure="ensemble">Ensemble</button>
+                </div>
+              </div>
+
+              <div class="roster-facets-right">
+                <span class="roster-match-count" id="rosterMatchCount">Showing 0 of 0</span>
+                <button type="button" class="roster-mini-btn" id="rosterResetFiltersBtn" hidden>Reset Filters</button>
+                <div class="roster-bulk-group" role="group" aria-label="Bulk selection for filtered strategies">
+                  <button type="button" class="roster-mini-btn" id="rosterSelectShownBtn" title="Plot all currently shown strategies on the charts">Select Shown</button>
+                  <button type="button" class="roster-mini-btn" id="rosterOnlyShownBtn" title="Plot ONLY the currently shown strategies on the charts">Only Shown</button>
+                  <button type="button" class="roster-mini-btn roster-clear-btn" id="rosterHideShownBtn" title="Uncheck all currently shown strategies from the charts">Hide Shown</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Unified Backtest KPI Comparison Matrix & Strategy Selector Table -->
+          <section class="kpi-strip-section matrix-selector-table-section" aria-label="Backtest performance comparison matrix and strategy selector">
+            <div class="kpi-table-wrap">
+              <table class="kpi-matrix" id="kpiMatrixTable">
+                <thead>
+                  <tr>
+                    <th scope="col" class="th-strategy-profile sticky-strat-col">
+                      <div class="th-profile-wrap">
+                        <div class="th-profile-title">
+                          <label class="th-select-all-wrap" title="Check or uncheck all currently shown strategies for the charts">
+                            <input type="checkbox" id="kpiSelectAllChk" aria-label="Toggle all shown strategies on charts" checked />
+                            <span>Plot · Strategy &amp; Objective</span>
+                          </label>
+                          <span class="th-profile-actions">
+                            <button
+                              type="button"
+                              id="strategyProfileHeader"
+                              class="th-explainer-badge"
+                              aria-haspopup="dialog"
+                              aria-expanded="false"
+                              title="View Strategy Architecture, State Transitions &amp; Defensive Sleeve Explainer"
+                            >
+                              <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0-1A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM7.25 7h1.5v4.5h-1.5V7zm.75-2.5a.875.875 0 1 0 0 1.75.875.875 0 0 0 0-1.75z"/>
+                              </svg>
+                              Rules
+                            </button>
+                            <button type="button" class="th-name-sort-btn" data-sort-col="label" title="Sort table rows by Strategy Name">Name <span class="sort-ind">↕</span></button>
                           </span>
-                          <button type="button" class="th-name-sort-btn" data-sort-col="label" title="Sort table rows by Strategy Name">Name <span class="sort-ind">↕</span></button>
-                        </span>
+                        </div>
+                        <span class="th-hint-sub">Check box to plot on charts · Click row to inspect blocks &amp; pin focus</span>
                       </div>
-                      <span class="th-hint-sub">Click Architecture for explainer · Click metric headers to sort</span>
-                    </div>
-                  </th>
-                  <th scope="col" id="holdingStateHeader" class="state-col-header sortable-th" data-sort-col="holding_state" tabindex="0" title="Click to sort by current holding asset/regime">Holding <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="total_return" tabindex="0" title="Click to sort by Total Return (%)">Tot Ret <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="final_1k" tabindex="0" title="Click to sort by $1,000 Final Value">$1k Final <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="cagr" tabindex="0" title="Click to sort by CAGR (%)">CAGR <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="max_dd" tabindex="0" title="Click to sort by Max Drawdown">Max DD <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="win_rate" tabindex="0" title="Click to sort by Overall Block Win Rate (%)">Win % <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="avg_gain" tabindex="0" title="Click to sort by Average Winning Block Gain (%)">Avg Gain <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="avg_loss" tabindex="0" title="Click to sort by Average Losing Block Loss (%)">Avg Loss <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="sharpe" tabindex="0" title="Click to sort by Sharpe Ratio">Sharpe <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="calmar" tabindex="0" title="Click to sort by Calmar Ratio">Calmar <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="switches" tabindex="0" title="Click to sort by Total Regime Switches">Switches <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="pct_tqqq" tabindex="0" title="Click to sort by TQQQ Time Allocation (%)">Alloc (3x/2x/D) <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="cagr_h2" tabindex="0" title="Click to sort by 2nd Half Subperiod CAGR"><span id="subperiodCagrHeader">Pre / Post CAGR</span> <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="boot_p5" tabindex="0" title="Stationary Block Bootstrap 5th percentile / median CAGR and worst 95% tail Max Drawdown">Boot P5/50 (DD) <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="stab_ratio" tabindex="0" title="Parameter Plateau Stability Ratio (Cliff vs Plateau) and Deflated Sharpe Ratio">Stab · DSR <span class="sort-ind">↕</span></th>
-                  <th scope="col" class="num sortable-th" data-sort-col="crisis_alpha" tabindex="0" title="Anti-Overfitting Suite: Target Shuffling p-value, Noise Injection Ret %, and Crisis Alpha vs TQQQ">Guards (p·Ret·α) <span class="sort-ind">↕</span></th>
-                </tr>
-              </thead>
-              <tbody id="kpiMatrixBody">
-                <tr><td colspan="17" class="loading-cell">Loading strategy telemetry...</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="kpi-block-summary" id="kpiBlockSummaryStrip"></div>
-        </section>
+                    </th>
+                    <th scope="col" id="holdingStateHeader" class="state-col-header sortable-th" data-sort-col="holding_state" tabindex="0" title="Click to sort by current holding asset/regime">Holding <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="total_return" tabindex="0" title="Click to sort by Total Return (%)">Tot Ret <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="final_1k" tabindex="0" title="Click to sort by $1,000 Final Value">$1k Final <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="cagr" tabindex="0" title="Click to sort by CAGR (%)">CAGR <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="max_dd" tabindex="0" title="Click to sort by Max Drawdown">Max DD <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="win_rate" tabindex="0" title="Click to sort by Overall Block Win Rate (%)">Win % <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="avg_gain" tabindex="0" title="Click to sort by Average Winning Block Gain (%)">Avg Gain <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="avg_loss" tabindex="0" title="Click to sort by Average Losing Block Loss (%)">Avg Loss <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="sharpe" tabindex="0" title="Click to sort by Sharpe Ratio">Sharpe <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="calmar" tabindex="0" title="Click to sort by Calmar Ratio">Calmar <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="burke" tabindex="0" title="Burke Ratio: CAGR / sqrt(sum of squared distinct peak-to-peak drawdown episodes). Penalizes both depth and frequency of drawdowns.">Burke <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="martin" tabindex="0" title="Martin Ratio (Ulcer Performance Index): CAGR / Ulcer Index (RMS underwater drawdown %). Penalizes depth and duration of drawdowns.">Martin <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th th-topn-col" data-sort-col="cagr_ex_top_n" tabindex="0" title="Top-N Day Exclusion CAGR: annualized return over the full window after removing the N largest single-day positive returns.">
+                      <span class="th-topn-wrap">
+                        <span>Ex-Top</span>
+                        <select id="kpiTopNSelect" class="kpi-topn-select" aria-label="Select Top-N best days to exclude">
+                          <option value="5">5d</option>
+                          <option value="10" selected>10d</option>
+                          <option value="20">20d</option>
+                        </select>
+                        <span class="sort-ind">↕</span>
+                      </span>
+                    </th>
+                    <th scope="col" class="num sortable-th" data-sort-col="cagr_ex_best_year" tabindex="0" title="Best-Year Exclusion CAGR: annualized CAGR after removing the single highest-returning calendar year in the active window (requires ≥ 2 calendar years).">Ex-Best Yr <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="switches" tabindex="0" title="Click to sort by Total Regime Switches">Switches <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="pct_tqqq" tabindex="0" title="Click to sort by TQQQ Time Allocation (%)">Alloc (3x/2x/D) <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="cagr_h2" tabindex="0" title="Click to sort by 2nd Half Subperiod CAGR"><span id="subperiodCagrHeader">Pre / Post CAGR</span> <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="boot_p5" tabindex="0" title="Stationary Block Bootstrap 5th percentile / median CAGR and worst 95% tail Max Drawdown">Boot P5/50 (DD) <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="stab_ratio" tabindex="0" title="Parameter Plateau Stability Ratio (Cliff vs Plateau) and Deflated Sharpe Ratio">Stab · DSR <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="crisis_alpha" tabindex="0" title="Anti-Overfitting Suite: Target Shuffling p-value, Noise Injection Ret %, and Crisis Alpha vs TQQQ">Guards (p·Ret·α) <span class="sort-ind">↕</span></th>
+                  </tr>
+                </thead>
+                <tbody id="kpiMatrixBody">
+                  <tr><td colspan="21" class="loading-cell">Loading strategy telemetry...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="kpi-block-summary" id="kpiBlockSummaryStrip"></div>
+          </section>
+        </div>
 
+        <!-- TAB PANEL 1: Live Regime Telemetry & Charts -->
+        <div
+          id="wbPanelTelemetry"
+          class="wb-tabpanel"
+          role="tabpanel"
+          aria-labelledby="wbTabTelemetry"
+        >
         <!-- Synchronized Regime State Ribbons + Equity/Drawdown Canvas -->
         <section class="chart-stage-section" aria-label="Synchronized regime ribbons and equity drawdown chart">
           <div class="stage-header">
@@ -374,7 +588,33 @@
             </div>
           </div>
 
-          <!-- Live Cursor-Synchronized Strategy Block Table (Above Ribbon & Portfolio Equity Graph) -->
+          <!-- Synchronized Multi-Strategy Regime Ribbons -->
+          <div class="ribbon-stack-wrap">
+            <div class="ribbon-labels" id="ribbonLabels"></div>
+            <div class="ribbon-canvas-box" id="ribbonCanvasBox">
+              <canvas id="ribbonCanvas" aria-label="Multi-strategy regime state timeline ribbons"></canvas>
+            </div>
+          </div>
+
+          <!-- Synchronized Equity & Underwater Drawdown Chart -->
+          <div class="main-chart-wrap">
+            <div class="chart-gutter-labels">
+              <div class="gutter-block gutter-eq">
+                <span class="gutter-title">Portfolio Equity ($1,000 Base)</span>
+                <span class="gutter-sub" id="gutterScaleLabel">Logarithmic Scale · $1,000 Window Origin · Pinned Switch Markers</span>
+              </div>
+              <div class="gutter-block gutter-dd">
+                <span class="gutter-title">Underwater Drawdown (%)</span>
+                <span class="gutter-sub">Peak-to-Trough · -30.40% Baseline Line</span>
+              </div>
+            </div>
+            <div class="chart-canvas-box" id="chartCanvasBox">
+              <canvas id="mainChartCanvas" aria-label="Equity and drawdown comparison chart with state switch markers"></canvas>
+              <div class="switch-callout" id="switchCallout" hidden></div>
+            </div>
+          </div>
+
+          <!-- Live Cursor-Synchronized Strategy Block Table -->
           <div class="cursor-block-panel" aria-label="Active regime block details at ribbon cursor position">
             <div class="cursor-block-bar">
               <h3 class="panel-title">Active Regime Block Telemetry at Ribbon Position</h3>
@@ -402,32 +642,6 @@
                   <tr><td colspan="7" class="loading-cell">Hover over the regime ribbons to inspect active strategy blocks.</td></tr>
                 </tbody>
               </table>
-            </div>
-          </div>
-
-          <!-- Synchronized Multi-Strategy Regime Ribbons -->
-          <div class="ribbon-stack-wrap">
-            <div class="ribbon-labels" id="ribbonLabels"></div>
-            <div class="ribbon-canvas-box" id="ribbonCanvasBox">
-              <canvas id="ribbonCanvas" aria-label="Multi-strategy regime state timeline ribbons"></canvas>
-            </div>
-          </div>
-
-          <!-- Synchronized Equity & Underwater Drawdown Chart -->
-          <div class="main-chart-wrap">
-            <div class="chart-gutter-labels">
-              <div class="gutter-block gutter-eq">
-                <span class="gutter-title">Portfolio Equity ($1,000 Base)</span>
-                <span class="gutter-sub" id="gutterScaleLabel">Logarithmic Scale · $1,000 Window Origin · Pinned Switch Markers</span>
-              </div>
-              <div class="gutter-block gutter-dd">
-                <span class="gutter-title">Underwater Drawdown (%)</span>
-                <span class="gutter-sub">Peak-to-Trough · -30.40% Baseline Line</span>
-              </div>
-            </div>
-            <div class="chart-canvas-box" id="chartCanvasBox">
-              <canvas id="mainChartCanvas" aria-label="Equity and drawdown comparison chart with state switch markers"></canvas>
-              <div class="switch-callout" id="switchCallout" hidden></div>
             </div>
           </div>
         </section>
@@ -510,6 +724,7 @@
             </div>
           </div>
         </section>
+        </div>
       </main>
     </div>
   </div>

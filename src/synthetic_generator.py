@@ -255,7 +255,7 @@ def build_extended_market_data(
     Returns `(px_adj, px_open_adj, accuracy_report)`.
     """
     core_tickers = [
-        "QQQ", "SPY", "HYG", "LQD", "TLT", "GLD", "XLU", "XLE", "TQQQ", "QLD", "BIL",
+        "QQQ", "SPY", "HYG", "LQD", "TLT", "GLD", "XLU", "XLE", "TQQQ", "QLD", "BIL", "SGOV",
         "UPRO", "SSO", "EFA", "EEM", "EWJ", "IEF", "XLP",
     ]
     proxy_tickers = ["^IRX", "VUSTX", "VWESX", "VWEHX", "GC=F", "NEM", "VGTSX", "VEIEX", "VFITX"]
@@ -374,6 +374,22 @@ def build_extended_market_data(
     bil_c, bil_o = _backstitch_series_with_proxy(adj["BIL"], opn_adj["BIL"], bil_proxy, bil_proxy)
     px_c_out["BIL"] = bil_c
     px_o_out["BIL"] = bil_o
+
+    # SGOV (0-3 Mo US Treasury Bond ETF, 0.09% ER, inception 2020-06-01):
+    # Pre-2007: ^IRX - 0.09%; 2007-2020: BIL adjusted +5 bps/yr for lower ER; 2020-06-01+: 100% real SGOV
+    sgov_irx_ret = ((irx_dec.shift(1).bfill() - 0.0009).clip(lower=0.0)) / TRADING_DAYS
+    sgov_irx_proxy = 100.0 * (1.0 + sgov_irx_ret).cumprod()
+    real_bil_mask = adj["BIL"].notna()
+    bil_ret_adj = adj["BIL"].pct_change().fillna(0.0) + (0.0005 / TRADING_DAYS)
+    bil_adj_series = pd.Series(np.nan, index=base_idx, dtype=np.float64)
+    if real_bil_mask.any():
+        first_bil = adj["BIL"].first_valid_index()
+        bil_sub = bil_ret_adj.loc[first_bil:]
+        bil_adj_series.loc[first_bil:] = 100.0 * (1.0 + bil_sub).cumprod()
+    sgov_bridge_c, _ = _backstitch_series_with_proxy(bil_adj_series, bil_adj_series, sgov_irx_proxy, sgov_irx_proxy)
+    sgov_c, sgov_o = _backstitch_series_with_proxy(adj["SGOV"], opn_adj["SGOV"], sgov_bridge_c, sgov_bridge_c)
+    px_c_out["SGOV"] = sgov_c
+    px_o_out["SGOV"] = sgov_o
 
     if save_csv:
         data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")

@@ -29,6 +29,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.tqqq_def_2step_backtest import (
+    compute_full_risk_telemetry,
     compute_metrics_numba,
     download_market_data,
     precompute_signal_features,
@@ -55,7 +56,7 @@ GLOBAL_BASKET_ASSETS: List[str] = [
     "XLU",   # 10: US Utilities Sector
     "XLP",   # 11: US Consumer Staples Sector
     "XLE",   # 12: US Energy Sector
-    "BIL",   # 13: 1-3 Mo T-Bills Cash
+    "SGOV",  # 13: 0-3 Mo US Treasury T-Bills Cash
 ]
 
 
@@ -102,6 +103,38 @@ def precompute_global_basket_matrices(
 
 
 @njit
+def _quantize_weights_numba(out_w: np.ndarray) -> None:
+    """Quantize portfolio weights to 2% steps and re-normalize to 1.0."""
+    s = 0.0
+    for c in range(14):
+        if out_w[c] < 0.02:
+            out_w[c] = 0.0
+        else:
+            out_w[c] = np.round(out_w[c] * 50.0) / 50.0
+        s += out_w[c]
+    if s > 0.0:
+        for c in range(14):
+            out_w[c] /= s
+
+
+@njit
+def _weights_shifted_meaningfully_numba(w_old: np.ndarray, w_new: np.ndarray, tol: float = 0.05) -> bool:
+    """
+    Return True if the active constituent set changed OR any asset's % allocation
+    shifted by at least `tol` (e.g. 5 percentage points).
+    """
+    k = len(w_old)
+    for c in range(k):
+        act_old = w_old[c] >= 0.015
+        act_new = w_new[c] >= 0.015
+        if act_old != act_new:
+            return True
+        if abs(w_new[c] - w_old[c]) >= tol:
+            return True
+    return False
+
+
+@njit
 def _compute_defensive_basket_weights_numba(
     i: int,
     mom_long: np.ndarray,
@@ -113,94 +146,74 @@ def _compute_defensive_basket_weights_numba(
     out_w: np.ndarray,
 ) -> None:
     """
-    Populate `out_w` (length 14) with conviction-weighted Top-`max_def_assets` qualifying defensive ETFs
-    across indices 7..12 (`TLT=7, IEF=8, GLD=9, XLU=10, XLP=11, XLE=12`), falling back to `BIL=13`.
-    Ranks qualifiers by 60d momentum (matching the proven 3-gate ranker) and blends the top qualifiers
-    so the #1 crisis hedge leads while #2/#3 diversify single-sector reversals.
+    Dynamically size the `%` allocation across up to `max_def_assets` (1..5) qualifying defensive ETFs
+    (`TLT=7, IEF=8, GLD=9, XLU=10, XLP=11, XLE=12, SGOV=13`, fallback `SGOV=13`) proportional to each sleeve's
+    relative risk-adjusted momentum conviction and inverse volatility.
     """
     for c in range(14):
         out_w[c] = 0.0
 
-    # Candidate defensive indices: 7 (TLT), 8 (IEF), 9 (GLD), 10 (XLU), 11 (XLP), 12 (XLE)
-    scores = np.full(6, -1e9, dtype=np.float64)
+    # Candidate defensive indices: 7 (TLT), 8 (IEF), 9 (GLD), 10 (XLU), 11 (XLP), 12 (XLE), 13 (SGOV)
+    scores = np.full(7, -1e9, dtype=np.float64)
     n_qual = 0
-    for idx_offset in range(6):
+    for idx_offset in range(7):
         col = 7 + idx_offset
         ml = mom_long[i, col]
         ms = mom_short[i, col]
         ex = ext50[i, col]
         if ml > 0.0 and ms > 0.0 and ex <= ext_cap:
             v = max(6.0, vol20[i, col])
-            scores[idx_offset] = (0.65 * ml + 0.35 * ms) / (v ** 0.5)
+            scores[idx_offset] = (0.65 * ml + 0.35 * ms) / (v ** 0.55)
             n_qual += 1
 
     if n_qual == 0:
-        out_w[13] = 1.0  # 100% BIL Cash Fallback
+        out_w[13] = 1.0  # 100% SGOV Cash Fallback
         return
 
     k_pick = min(max_def_assets, n_qual)
     picked_cols = np.empty(k_pick, dtype=np.int32)
-    raw_weights = np.empty(k_pick, dtype=np.float64)
-    used = np.zeros(6, dtype=np.bool_)
+    picked_sc = np.empty(k_pick, dtype=np.float64)
+    used = np.zeros(7, dtype=np.bool_)
 
-    w_sum = 0.0
     for p in range(k_pick):
         best_j = -1
         best_sc = -1e9
-        for j in range(6):
+        for j in range(7):
             if (not used[j]) and scores[j] > best_sc:
                 best_sc = scores[j]
                 best_j = j
         used[best_j] = True
-        col = 7 + best_j
-        picked_cols[p] = col
-        # Conviction-tilted inverse-volatility weight for up to 5 defensive assets
-        if p == 0:
-            rank_mult = 1.00
-        elif p == 1:
-            rank_mult = 0.60
-        elif p == 2:
-            rank_mult = 0.40
-        elif p == 3:
-            rank_mult = 0.28
-        else:
-            rank_mult = 0.20
-        rw = rank_mult / max(7.0, vol20[i, col])
-        raw_weights[p] = rw
-        w_sum += rw
+        picked_cols[p] = 7 + best_j
+        picked_sc[p] = best_sc
 
-    cash_floor = 0.20 if (k_pick == 1 and max_def_assets >= 2) else 0.0
+    top_sc = max(1e-4, picked_sc[0])
+    raw_weights = np.zeros(k_pick, dtype=np.float64)
+    w_sum = 0.0
+    for p in range(k_pick):
+        col = picked_cols[p]
+        rel = picked_sc[p] / top_sc
+        # Dynamic conviction power-law: secondary sleeves only get large % when their momentum is strong vs #1
+        if p == 0 or rel >= 0.18:
+            rw = (rel ** 1.35) / (max(6.5, vol20[i, col]) ** 0.70)
+            raw_weights[p] = rw
+            w_sum += rw
+
+    cash_floor = 0.16 if (k_pick == 1 and picked_cols[0] != 13 and max_def_assets >= 2 and top_sc < 1.2) else 0.0
     invest_budget = 1.0 - cash_floor
     for p in range(k_pick):
-        out_w[picked_cols[p]] = invest_budget * (raw_weights[p] / w_sum)
+        if raw_weights[p] > 0.0:
+            out_w[picked_cols[p]] = invest_budget * (raw_weights[p] / w_sum)
     if cash_floor > 0.0:
         out_w[13] += cash_floor
-
-
-@njit
-def _same_constituent_rank_order_numba(w_old: np.ndarray, w_new: np.ndarray) -> bool:
-    """
-    Return True if `w_old` and `w_new` hold the exact same active assets (>1.5% weight)
-    in the exact same rank order, avoiding micro-rebalance churn when only 20d vol wiggles.
-    """
-    k = len(w_old)
-    for c in range(k):
-        act_old = w_old[c] >= 0.015
-        act_new = w_new[c] >= 0.015
-        if act_old != act_new:
-            return False
-    for c1 in range(k):
-        if w_old[c1] >= 0.015:
-            for c2 in range(c1 + 1, k):
-                if w_old[c2] >= 0.015:
-                    if (w_old[c1] > w_old[c2] + 1e-6) != (w_new[c1] > w_new[c2] + 1e-6):
-                        return False
-    return True
+    _quantize_weights_numba(out_w)
 
 
 @njit
 def _compute_risk_on_basket_weights_numba(
     i: int,
+    rvol_i: float,
+    vr60_i: float,
+    q50_i: float,
     mom_long: np.ndarray,
     mom_short: np.ndarray,
     ext50: np.ndarray,
@@ -210,8 +223,8 @@ def _compute_risk_on_basket_weights_numba(
     out_w: np.ndarray,
 ) -> None:
     """
-    Populate `out_w` (length 14) with a multi-asset global basket for Risk-On or Caution Gear
-    supporting configurable basket cardinality `max_assets` (K in 1..5 assets per state).
+    Dynamically alter the `%` allocation across 1..`max_assets` (K in 1..5) assets in Risk-On or Caution Gear
+    based on live relative momentum velocity, realized volatility, SMA extension, and regime stress.
     """
     for c in range(14):
         out_w[c] = 0.0
@@ -220,7 +233,7 @@ def _compute_risk_on_basket_weights_numba(
     glob_cols = np.array([4, 5, 6, 9], dtype=np.int32)
     glob_scores = np.full(4, -1e9, dtype=np.float64)
     n_glob = 0
-    min_ml = 0.0 if is_caution_gear else 4.0
+    min_ml = 0.0 if is_caution_gear else 3.5
     min_ms = 0.0 if is_caution_gear else 1.0
     for g_idx in range(4):
         col = glob_cols[g_idx]
@@ -228,10 +241,11 @@ def _compute_risk_on_basket_weights_numba(
         ms = mom_short[i, col]
         ex = ext50[i, col]
         if ml > min_ml and ms > min_ms and ex <= 18.0:
-            glob_scores[g_idx] = (0.65 * ml + 0.35 * ms) / max(8.0, vol20[i, col])
+            glob_scores[g_idx] = (0.65 * ml + 0.35 * ms) / (max(7.5, vol20[i, col]) ** 0.65)
             n_glob += 1
 
     ranked_glob = np.full(4, -1, dtype=np.int32)
+    ranked_glob_sc = np.zeros(4, dtype=np.float64)
     used_g = np.zeros(4, dtype=np.bool_)
     for p in range(n_glob):
         best_j = -1
@@ -243,173 +257,150 @@ def _compute_risk_on_basket_weights_numba(
         if best_j >= 0:
             used_g[best_j] = True
             ranked_glob[p] = glob_cols[best_j]
+            ranked_glob_sc[p] = best_sc
 
     if not is_caution_gear:
         tqqq_ml = mom_long[i, 0]
-        tqqq_sc = 0.65 * tqqq_ml + 0.35 * mom_short[i, 0]
-        upro_sc = 0.65 * mom_long[i, 1] + 0.35 * mom_short[i, 1]
+        tqqq_ms = mom_short[i, 0]
+        upro_ml = mom_long[i, 1]
+        upro_ms = mom_short[i, 1]
+        tqqq_raw = max(0.5, 0.60 * max(0.0, tqqq_ml) + 0.40 * max(0.0, tqqq_ms))
+        upro_raw = max(0.3, 0.60 * max(0.0, upro_ml) + 0.40 * max(0.0, upro_ms))
+        tqqq_adj = tqqq_raw / (max(15.0, vol20[i, 0]) ** 0.55)
+        upro_adj = upro_raw / (max(12.0, vol20[i, 1]) ** 0.55)
 
         # K = 1: Single-Asset Risk-On Core
         if max_assets <= 1:
-            if tqqq_ml <= 10.0 or tqqq_sc >= upro_sc:
+            if tqqq_ml <= 12.0 or tqqq_adj >= upro_adj * 0.92:
                 out_w[0] = 1.0
             else:
                 out_w[1] = 1.0
             return
 
-        # K = 2: 2-Asset Risk-On Basket
-        if max_assets == 2:
-            if tqqq_ml <= 10.0 or n_glob == 0:
-                if tqqq_sc >= upro_sc:
-                    out_w[0] = 0.80
-                    out_w[1] = 0.20
-                else:
-                    out_w[0] = 0.65
-                    out_w[1] = 0.35
-            else:
-                g1 = ranked_glob[0]
-                upro_adj = upro_sc / max(8.0, vol20[i, 1])
-                g1_adj = (0.65 * mom_long[i, g1] + 0.35 * mom_short[i, g1]) / max(8.0, vol20[i, g1])
-                if tqqq_sc >= upro_sc:
-                    if g1_adj > upro_adj:
-                        out_w[0] = 0.82
-                        out_w[g1] = 0.18
-                    else:
-                        out_w[0] = 0.78
-                        out_w[1] = 0.22
-                else:
-                    out_w[0] = 0.65
-                    out_w[1] = 0.35
+        # Early V-bounce recovery: dynamically split 100% across 3x US Core (TQQQ + UPRO)
+        if tqqq_ml <= 12.0:
+            w_t = max(0.68, min(0.92, (tqqq_adj ** 1.40) / ((tqqq_adj ** 1.40) + (upro_adj ** 1.40))))
+            out_w[0] = w_t
+            out_w[1] = 1.0 - w_t
+            _quantize_weights_numba(out_w)
             return
 
-        # Build secondary growth list for K >= 3: ranked_glob followed by SSO (3) / QLD (2) if trending
-        sec_cols = np.full(6, -1, dtype=np.int32)
-        n_sec = 0
+        # Build dynamic conviction-weighted candidate pool up to max_assets (K in 2..5)
+        cand_cols = np.full(8, -1, dtype=np.int32)
+        cand_scores = np.zeros(8, dtype=np.float64)
+        cand_cols[0] = 0
+        calm_mult = 1.35 if (rvol_i < 21.0 and ext50[i, 0] < 12.0) else (0.95 if rvol_i > 25.0 else 1.15)
+        cand_scores[0] = (tqqq_adj * calm_mult) ** 1.35
+        cand_cols[1] = 1
+        cand_scores[1] = (upro_adj * 0.72) ** 1.25
+        n_c = 2
+
         for p in range(n_glob):
-            sec_cols[n_sec] = ranked_glob[p]
-            n_sec += 1
-        if max_assets >= 4:
-            if mom_long[i, 3] > 4.0 and mom_short[i, 3] > 1.0:
-                sec_cols[n_sec] = 3  # SSO
-                n_sec += 1
-            if mom_long[i, 2] > 4.0 and mom_short[i, 2] > 1.0:
-                sec_cols[n_sec] = 2  # QLD
-                n_sec += 1
+            g_col = ranked_glob[p]
+            g_sc = ranked_glob_sc[p]
+            vol_stress_boost = 1.25 if (rvol_i > 22.0 or ext50[i, 0] > 13.0) else 0.75
+            if g_sc > tqqq_adj * 0.55:
+                cand_cols[n_c] = g_col
+                cand_scores[n_c] = (g_sc * vol_stress_boost * 0.52) ** 1.25
+                n_c += 1
 
-        if tqqq_ml <= 10.0 or n_glob == 0:
-            # Early V-bounce recovery or pure US trend: concentrate in 3x US Core
-            if tqqq_sc >= upro_sc:
-                out_w[0] = 0.80
-                out_w[1] = 0.20
-            else:
-                out_w[0] = 0.65
-                out_w[1] = 0.35
-            return
+        if max_assets >= 4 and n_c < max_assets:
+            if mom_long[i, 3] > 5.0 and mom_short[i, 3] > 1.5 and rvol_i > 20.0:
+                cand_cols[n_c] = 3  # SSO
+                cand_scores[n_c] = (upro_adj * 0.35) ** 1.20
+                n_c += 1
+            if max_assets >= 5 and n_c < max_assets and mom_long[i, 2] > 5.0 and mom_short[i, 2] > 1.5 and rvol_i > 20.0:
+                cand_cols[n_c] = 2  # QLD
+                cand_scores[n_c] = (tqqq_adj * 0.32) ** 1.20
+                n_c += 1
 
-        # Established expansion with Global participation (K = 3, 4, 5)
-        n_extra = min(max_assets - 2, n_sec)
-        if n_extra <= 1:
-            g1 = sec_cols[0]
-            if tqqq_sc >= upro_sc:
-                out_w[0] = 0.68
-                out_w[1] = 0.18
-                out_w[g1] = 0.14
-            else:
-                out_w[0] = 0.56
-                out_w[1] = 0.28
-                out_w[g1] = 0.16
-        elif n_extra == 2:
-            s1 = sec_cols[0]
-            s2 = sec_cols[1]
-            if tqqq_sc >= upro_sc:
-                out_w[0] = 0.62
-                out_w[1] = 0.16
-                out_w[s1] = 0.13
-                out_w[s2] = 0.09
-            else:
-                out_w[0] = 0.52
-                out_w[1] = 0.24
-                out_w[s1] = 0.14
-                out_w[s2] = 0.10
-        else:
-            s1 = sec_cols[0]
-            s2 = sec_cols[1]
-            s3 = sec_cols[2]
-            if tqqq_sc >= upro_sc:
-                out_w[0] = 0.58
-                out_w[1] = 0.15
-                out_w[s1] = 0.11
-                out_w[s2] = 0.09
-                out_w[s3] = 0.07
-            else:
-                out_w[0] = 0.48
-                out_w[1] = 0.22
-                out_w[s1] = 0.12
-                out_w[s2] = 0.10
-                out_w[s3] = 0.08
+        k_use = min(max_assets, n_c)
+        w_sum = 0.0
+        for p in range(k_use):
+            w_sum += cand_scores[p]
+        for p in range(k_use):
+            out_w[cand_cols[p]] = cand_scores[p] / w_sum
+
+        # Maintain at least 62% combined 3x US growth core in Full Risk-On
+        core_3x = out_w[0] + out_w[1]
+        if core_3x < 0.62:
+            scale_sat = (1.0 - 0.62) / max(1e-6, 1.0 - core_3x)
+            scale_core = 0.62 / max(1e-6, core_3x)
+            for c in range(14):
+                if c == 0 or c == 1:
+                    out_w[c] *= scale_core
+                else:
+                    out_w[c] *= scale_sat
+        _quantize_weights_numba(out_w)
     else:
-        # Caution Gear: Configurable K in 1..5 Balanced All-Weather Basket
+        # Caution Gear: Dynamically alter % between 2x Growth (QLD, SSO) and Stabilizers (Bonds/Gold/Global)
         if max_assets <= 1:
             out_w[2] = 1.0  # 100% QLD
             return
 
-        # Rank Bond/Staples Stabilizers: IEF (8), TLT (7), XLP (11)
-        stab_cols = np.array([8, 7, 11], dtype=np.int32)
-        stab_scores = np.full(3, -1e9, dtype=np.float64)
+        qld_ml = mom_long[i, 2]
+        qld_ms = mom_short[i, 2]
+        sso_ml = mom_long[i, 3]
+        sso_ms = mom_short[i, 3]
+
+        # Dynamic 2x growth % budget in Caution: 80%-88% when mild, scaling down to 46% when RVol/VR60/trend is stressed
+        eq_budget = 0.80
+        if rvol_i > 23.0 or vr60_i > 1.22:
+            eq_budget -= 0.16
+        if q50_i < -3.0 or qld_ms < -2.0:
+            eq_budget -= 0.14
+        if qld_ml > 8.0 and qld_ms > 2.0 and rvol_i < 21.5:
+            eq_budget += 0.08
+        eq_budget = max(0.46, min(0.88, eq_budget))
+        stab_budget = 1.0 - eq_budget
+
+        # Rank Bond/Gold/Staples/Utilities/T-Bills Stabilizers: IEF (8), TLT (7), GLD (9), XLP (11), XLU (10), SGOV (13)
+        stab_cols = np.array([8, 7, 9, 11, 10, 13], dtype=np.int32)
+        stab_scores = np.full(6, -1e9, dtype=np.float64)
         n_stab = 0
-        for s_idx in range(3):
+        for s_idx in range(6):
             col = stab_cols[s_idx]
-            if mom_long[i, col] > 0.0 and mom_short[i, col] > 0.0 and ext50[i, col] <= 15.0:
-                stab_scores[s_idx] = (0.6 * mom_long[i, col] + 0.4 * mom_short[i, col]) / max(6.0, vol20[i, col])
+            if mom_long[i, col] > 0.0 and mom_short[i, col] > 0.0 and ext50[i, col] <= 16.0:
+                stab_scores[s_idx] = (0.6 * mom_long[i, col] + 0.4 * mom_short[i, col]) / (max(6.0, vol20[i, col]) ** 0.65)
                 n_stab += 1
 
-        ranked_stab = np.full(3, -1, dtype=np.int32)
-        used_s = np.zeros(3, dtype=np.bool_)
+        ranked_stab = np.full(6, -1, dtype=np.int32)
+        ranked_stab_sc = np.zeros(6, dtype=np.float64)
+        used_s = np.zeros(6, dtype=np.bool_)
         for p in range(n_stab):
             best_j = -1
             best_sc = -1e9
-            for j in range(3):
+            for j in range(6):
                 if (not used_s[j]) and stab_scores[j] > best_sc:
                     best_sc = stab_scores[j]
                     best_j = j
             if best_j >= 0:
                 used_s[best_j] = True
                 ranked_stab[p] = stab_cols[best_j]
-
-        s1 = ranked_stab[0] if n_stab >= 1 else 13  # Default BIL (13)
-        s2 = ranked_stab[1] if n_stab >= 2 else (ranked_glob[1] if n_glob >= 2 else 13)
-        g1 = ranked_glob[0] if n_glob >= 1 else -1
+                ranked_stab_sc[p] = best_sc
 
         if max_assets == 2:
-            out_w[2] = 0.70  # 70% QLD
-            out_w[s1] += 0.30
-        elif max_assets == 3:
-            out_w[2] = 0.55  # 55% QLD
-            out_w[3] = 0.25  # 25% SSO
-            out_w[s1] += 0.20
-        elif max_assets == 4:
-            out_w[2] = 0.45  # 45% QLD
-            out_w[3] = 0.25  # 25% SSO
-            if g1 >= 0:
-                out_w[g1] += 0.15
-            else:
-                out_w[2] += 0.10
-                out_w[3] += 0.05
-            out_w[s1] += 0.15
+            out_w[2] = eq_budget
+            s1 = ranked_stab[0] if n_stab >= 1 else 13
+            out_w[s1] += stab_budget
         else:
-            # K >= 5: 5-Asset All-Weather Caution Basket
-            out_w[2] = 0.40  # 40% QLD
-            out_w[3] = 0.20  # 20% SSO
-            if g1 >= 0:
-                out_w[g1] += 0.15
+            q_sc = max(1.0, 0.6 * max(0.0, qld_ml + 10.0) + 0.4 * max(0.0, qld_ms + 5.0))
+            s_sc = max(0.8, 0.6 * max(0.0, sso_ml + 10.0) + 0.4 * max(0.0, sso_ms + 5.0))
+            q_share = max(0.55, min(0.82, (q_sc ** 1.30) / ((q_sc ** 1.30) + (s_sc ** 1.30))))
+            out_w[2] = eq_budget * q_share
+            out_w[3] = eq_budget * (1.0 - q_share)
+
+            n_slots = max_assets - 2
+            k_s = min(n_slots, n_stab)
+            if k_s == 0:
+                out_w[13] += stab_budget
             else:
-                out_w[2] += 0.10
-                out_w[3] += 0.05
-            out_w[s1] += 0.15
-            if s2 != s1 and s2 >= 0:
-                out_w[s2] += 0.10
-            else:
-                out_w[13] += 0.10
+                ss_sum = 0.0
+                for p in range(k_s):
+                    ss_sum += ranked_stab_sc[p] ** 1.25
+                for p in range(k_s):
+                    out_w[ranked_stab[p]] += stab_budget * ((ranked_stab_sc[p] ** 1.25) / ss_sum)
+        _quantize_weights_numba(out_w)
 
 
 @njit
@@ -515,7 +506,9 @@ def simulate_global_basket_strategy_numba(
     n_transitions = 0
 
     # Initialize basket weights at s_i
-    _compute_risk_on_basket_weights_numba(s_i, mom_long, mom_short, ext50, vol20, False, max_def_assets, cur_w)
+    _compute_risk_on_basket_weights_numba(
+        s_i, rvol_a[s_i], vr60_a[s_i], qqq50_a[s_i], mom_long, mom_short, ext50, vol20, False, max_def_assets, cur_w
+    )
 
     for i in range(s_i, n):
         days_in += 1
@@ -590,7 +583,9 @@ def simulate_global_basket_strategy_numba(
             days_since_rebal = 0
             if curr_in_risk:
                 curr_caution = use_caution_gear and ((q50 < -2.0 and qqq200_a[i] < 0.0) or (ri > 22.0 and q50 < 0.0))
-                _compute_risk_on_basket_weights_numba(i, mom_long, mom_short, ext50, vol20, curr_caution, max_def_assets, cur_w)
+                _compute_risk_on_basket_weights_numba(
+                    i, ri, v60, q50, mom_long, mom_short, ext50, vol20, curr_caution, max_def_assets, cur_w
+                )
             else:
                 curr_caution = False
                 _compute_defensive_basket_weights_numba(i, mom_long, mom_short, ext50, vol20, ext_cap, max_def_assets, cur_w)
@@ -604,14 +599,22 @@ def simulate_global_basket_strategy_numba(
                     n_transitions += 1
                     curr_caution = want_caution
                     days_since_rebal = 0
-                    _compute_risk_on_basket_weights_numba(i, mom_long, mom_short, ext50, vol20, curr_caution, max_def_assets, cur_w)
+                    _compute_risk_on_basket_weights_numba(
+                        i, ri, v60, q50, mom_long, mom_short, ext50, vol20, curr_caution, max_def_assets, cur_w
+                    )
                 elif rerank_days > 0 and (days_since_rebal % rerank_days == 0):
-                    _compute_risk_on_basket_weights_numba(i, mom_long, mom_short, ext50, vol20, curr_caution, max_def_assets, cur_w)
+                    new_w = np.zeros(k, dtype=np.float64)
+                    _compute_risk_on_basket_weights_numba(
+                        i, ri, v60, q50, mom_long, mom_short, ext50, vol20, curr_caution, max_def_assets, new_w
+                    )
+                    if _weights_shifted_meaningfully_numba(cur_w, new_w, 0.06):
+                        for c in range(k):
+                            cur_w[c] = new_w[c]
             else:
                 if rerank_days > 0 and days_since_rebal >= min_hold_def and (days_since_rebal % rerank_days == 0):
                     new_w = np.zeros(k, dtype=np.float64)
                     _compute_defensive_basket_weights_numba(i, mom_long, mom_short, ext50, vol20, ext_cap, max_def_assets, new_w)
-                    if not _same_constituent_rank_order_numba(cur_w, new_w):
+                    if _weights_shifted_meaningfully_numba(cur_w, new_w, 0.06):
                         if np.argmax(new_w) != np.argmax(cur_w):
                             days_since_rebal = 0
                         for c in range(k):
@@ -637,7 +640,7 @@ def format_basket_label(w_row: np.ndarray, asset_names: List[str], max_show: int
     """
     nz = [(float(w_row[c]), asset_names[c]) for c in range(len(asset_names)) if w_row[c] >= 0.015]
     if not nz:
-        return "BIL"
+        return "SGOV"
     if len(nz) == 1:
         return nz[0][1]
     nz.sort(key=lambda x: (-x[0], x[1]))
@@ -755,7 +758,7 @@ def run_global_basket_for_k(
 
     def _build_basket_series(st_arr: np.ndarray, w_mat: np.ndarray, is_3state: bool, is_ensemble: bool = False):
         regimes = ["DEF"] * n
-        assets = ["BIL"] * n
+        assets = ["SGOV"] * n
         reasons = [""] * n
         rv = feats_anti["rvol"]
         vr = feats_anti["vr"]
@@ -863,7 +866,7 @@ def run_global_basket_suite(
     qp50 = feats_anti["qqq_50d_dist"]
 
     reg_g3 = ["DEF"] * n
-    ast_g3 = ["BIL"] * n
+    ast_g3 = ["SGOV"] * n
     rsn_g3 = [""] * n
     for i in range(start_idx, n):
         r1 = "TQQQ" if st_g1[i] == 1 else "DEF"
@@ -896,6 +899,225 @@ def run_global_basket_suite(
         "reasons": rsn_g3,
     }
     return out
+
+
+@njit
+def _apply_custom_in_state_pct_override_numba(
+    w_row: np.ndarray,
+    state_code: int,
+    use_caution_gear: bool,
+    max_assets: int,
+    weight_mode: int,
+    risk_leader_pct: float,
+    caution_growth_pct: float,
+    def_leader_pct: float,
+    vol20_row: np.ndarray,
+) -> None:
+    """
+    Re-weight active constituents in `w_row` according to `weight_mode`:
+      0 = Dynamic Signal-Adaptive % (Default)
+      1 = Custom User % Split (risk_leader_pct, caution_growth_pct, def_leader_pct)
+      2 = Equal-Weight (1/K) % across active constituents in the state
+      3 = Inverse-Volatility Parity (1/Vol20) % across active constituents in the state
+    """
+    if weight_mode == 0 or max_assets <= 1:
+        return
+
+    # Collect active indices sorted by current weight descending
+    n_act = 0
+    act_cols = np.empty(14, dtype=np.int32)
+    act_w = np.empty(14, dtype=np.float64)
+    used = np.zeros(14, dtype=np.bool_)
+    for _ in range(14):
+        best_c = -1
+        best_v = 0.015
+        for c in range(14):
+            if (not used[c]) and w_row[c] >= best_v:
+                best_v = w_row[c]
+                best_c = c
+        if best_c >= 0:
+            used[best_c] = True
+            act_cols[n_act] = best_c
+            act_w[n_act] = best_v
+            n_act += 1
+        else:
+            break
+
+    if n_act <= 1:
+        return
+
+    for c in range(14):
+        w_row[c] = 0.0
+
+    if weight_mode == 2:
+        # Equal-Weight (1/K) %
+        eq_share = 1.0 / float(n_act)
+        for p in range(n_act):
+            w_row[act_cols[p]] = eq_share
+        _quantize_weights_numba(w_row)
+        return
+
+    if weight_mode == 3:
+        # Inverse-Volatility Parity (1/Vol20) %
+        iv_sum = 0.0
+        for p in range(n_act):
+            c = act_cols[p]
+            iv_sum += 1.0 / max(6.0, vol20_row[c])
+        for p in range(n_act):
+            c = act_cols[p]
+            w_row[c] = (1.0 / max(6.0, vol20_row[c])) / iv_sum
+        _quantize_weights_numba(w_row)
+        return
+
+    # weight_mode == 1: Custom User-Specified Leader % vs Satellite %
+    is_def = state_code == 0
+    is_caut = use_caution_gear and state_code == 1
+    lead_pct = def_leader_pct if is_def else (caution_growth_pct if is_caut else risk_leader_pct)
+    lead_pct = max(0.20, min(0.96, lead_pct))
+    rem_pct = 1.0 - lead_pct
+
+    w_row[act_cols[0]] = lead_pct
+    rem_sum = 0.0
+    for p in range(1, n_act):
+        rem_sum += act_w[p]
+    if rem_sum > 0.0:
+        for p in range(1, n_act):
+            w_row[act_cols[p]] = rem_pct * (act_w[p] / rem_sum)
+    else:
+        for p in range(1, n_act):
+            w_row[act_cols[p]] = rem_pct / float(n_act - 1)
+    _quantize_weights_numba(w_row)
+
+
+def run_custom_global_basket(
+    start_idx: int,
+    feats_anti: Dict[str, np.ndarray],
+    gb_mats: Dict[str, Any],
+    params: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Run a custom multi-asset basket strategy with configurable K = 1..5 assets per state
+    and user-adjustable in-state `%` allocations (Risk-On Leader %, Caution Growth %, Defensive #1 Leader %, or Equal/Inv-Vol).
+    """
+    k_assets = max(1, min(5, int(params.get("basket_k_assets", 3))))
+    weight_mode = int(params.get("basket_weight_mode", 0))
+    risk_leader_pct = float(params.get("risk_leader_pct", 70.0)) / 100.0
+    caution_growth_pct = float(params.get("caution_growth_pct", 65.0)) / 100.0
+    def_leader_pct = float(params.get("def_leader_pct", 55.0)) / 100.0
+    use_caution = bool(params.get("use_caution_gear", False) or str(params.get("use_caution_gear", "")).lower() in ("true", "1", "yes"))
+
+    exit_rvol = float(params.get("exit_rvol", 28.0 if use_caution else 33.0))
+    exit_vr = float(params.get("exit_vr", 1.35 if use_caution else 1.40))
+    exit_spy = float(params.get("exit_spy", -2.5))
+    entry_rvol = float(params.get("entry_rvol", 22.0))
+    entry_vr = float(params.get("entry_vr", 1.30))
+    entry_mode = int(params.get("entry_logic_mode", 2 if use_caution else 0))
+    vr60_thr = float(params.get("vr60_thr", 1.55))
+    if vr60_thr >= 50.0:
+        vr60_thr = 1.55
+    interm_vr60 = 1.25 if use_caution else 99.0
+    min_hold_risk = max(1, int(params.get("min_hold_tqqq", 1)))
+    min_hold_def = max(1, int(params.get("min_hold_def", 3)))
+    rerank_days = int(params.get("rerank_def_days", 5))
+    if rerank_days <= 0:
+        rerank_days = 5
+
+    asset_names = gb_mats["asset_names"]
+    close_mat = gb_mats["close_mat"]
+    open_mat = gb_mats["open_mat"]
+    mom_long = gb_mats["mom_long"]
+    mom_short = gb_mats["mom_short"]
+    ext50 = gb_mats["ext50"]
+    vol20 = gb_mats["vol20"]
+
+    _, st_arr, w_mat, n_tr = simulate_global_basket_strategy_numba(
+        start_idx,
+        feats_anti["rvol"],
+        feats_anti["vr"],
+        feats_anti["vr_60"],
+        feats_anti["spy_dist"],
+        feats_anti["spy_50d_dist"],
+        feats_anti["qqq_50d_dist"],
+        feats_anti["qqq_200d_dist"],
+        feats_anti["is_donchian_low"],
+        feats_anti["bounce_pct_actual"],
+        mom_long,
+        mom_short,
+        ext50,
+        vol20,
+        close_mat,
+        open_mat,
+        exit_rvol,
+        exit_vr,
+        exit_spy,
+        entry_rvol,
+        entry_vr,
+        entry_mode,
+        vr60_thr,
+        interm_vr60,
+        use_caution,
+        min_hold_risk,
+        min_hold_def,
+        rerank_days,
+        use_caution,
+        k_assets,
+        20.0,
+    )
+
+    n = len(st_arr)
+    if weight_mode != 0 and k_assets >= 2:
+        for i in range(start_idx, n):
+            _apply_custom_in_state_pct_override_numba(
+                w_mat[i],
+                int(st_arr[i]),
+                use_caution,
+                k_assets,
+                weight_mode,
+                risk_leader_pct,
+                caution_growth_pct,
+                def_leader_pct,
+                vol20[i],
+            )
+
+    eq = price_weights_next_open_k_numba(start_idx, w_mat, close_mat, open_mat, 0.0)
+
+    regimes = ["DEF"] * n
+    assets = ["SGOV"] * n
+    reasons = [""] * n
+    rv = feats_anti["rvol"]
+    vr = feats_anti["vr"]
+    v60 = feats_anti["vr_60"]
+    sp = feats_anti["spy_dist"]
+    qp50 = feats_anti["qqq_50d_dist"]
+
+    for i in range(start_idx, n):
+        if use_caution:
+            regimes[i] = "TQQQ" if st_arr[i] == 2 else ("QLD" if st_arr[i] == 1 else "DEF")
+        else:
+            regimes[i] = "TQQQ" if st_arr[i] == 1 else "DEF"
+        assets[i] = format_basket_label(w_mat[i], asset_names)
+        if i > start_idx and (regimes[i] != regimes[i - 1] or assets[i] != assets[i - 1]):
+            w_desc = format_basket_weights_detail(w_mat[i], asset_names)
+            if regimes[i] != regimes[i - 1]:
+                reasons[i] = (
+                    f"State -> {regimes[i]} (K={k_assets}) [{w_desc}] "
+                    f"(RVol {rv[i]:.1f}%, VR {vr[i]:.2f}, VR60 {v60[i]:.2f}, SPY200 {sp[i]:+.1f}%, QQQ50 {qp50[i]:+.1f}%)"
+                )
+            else:
+                reasons[i] = f"5d Basket Rebalance (K={k_assets}) [{w_desc}]"
+
+    return {
+        "eq": eq,
+        "st_arr": st_arr,
+        "weights": w_mat,
+        "regimes": regimes,
+        "assets": assets,
+        "reasons": reasons,
+        "n_transitions": n_tr,
+        "k_assets": k_assets,
+        "weight_mode": weight_mode,
+        "use_caution": use_caution,
+    }
 
 
 def evaluate_and_upsert_global_basket_strategies() -> None:
@@ -968,6 +1190,7 @@ def evaluate_and_upsert_global_basket_strategies() -> None:
         w_mat = res["weights"]
 
         t_ret, cagr, mdd, shp, _, cal = compute_metrics_numba(eq, int(sw_yr * 26.5))
+        ext_r = compute_full_risk_telemetry(eq, dates, top_n=10)
         bc, bd, bcal, bmk = bootstrap_strategy_returns_numba(eq, tqqq_eq, 20, 500, True, 42)
         b_res = summarize_bootstrap_results(bc, bd, bcal, bmk)
         dsr_res = compute_psr_and_dsr(eq, n_trials_evaluated=1500)
@@ -1018,6 +1241,12 @@ def evaluate_and_upsert_global_basket_strategies() -> None:
             "max_dd_%": round(float(mdd), 2),
             "sharpe": round(float(shp), 2),
             "calmar": round(float(cal), 2),
+            "burke": ext_r["burke"],
+            "martin": ext_r["martin"],
+            "ulcer_index_%": ext_r["ulcer_index_pct"],
+            "cagr_ex_top10_%": ext_r["cagr_ex_top10_pct"],
+            "cagr_ex_best_yr_%": ext_r["cagr_ex_best_year_pct"],
+            "best_year": ext_r["best_year"],
             "switches_per_yr": round(float(sw_yr), 1),
             "boot_p5_cagr": b_res["boot_cagr_p5"],
             "boot_p50_cagr": b_res["boot_cagr_p50"],

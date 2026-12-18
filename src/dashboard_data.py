@@ -15,6 +15,7 @@ import pandas as pd
 
 from src.tqqq_def_2step_backtest import (
     compute_defensive_picks,
+    compute_full_risk_telemetry,
     compute_metrics_numba,
     download_market_data,
     precompute_signal_features,
@@ -36,8 +37,10 @@ from src.anti_overfit_strategies import (
 from src.global_basket_strategies import (
     GLOBAL_BASKET_ASSETS,
     precompute_global_basket_matrices,
+    run_custom_global_basket,
     run_global_basket_suite,
 )
+from src.sgov_cash_strategies import run_sgov_cash_suite
 
 
 def explain_2state_trigger(
@@ -326,6 +329,7 @@ def build_strategy_payload(
 
     n_reg_switches = sum(1 for s in switches if s["is_regime_switch"])
     tot_ret, cagr, max_dd, sharpe, sortino, calmar = compute_metrics_numba(eq, n_reg_switches)
+    ext_risk = compute_full_risk_telemetry(eq, dates, top_n=10)
 
     split_idx = (
         next((idx for idx, d in enumerate(dates) if d >= "2010-02-11"), m // 2)
@@ -460,6 +464,15 @@ def build_strategy_payload(
             "sharpe": round(float(sharpe), 2),
             "sortino": round(float(sortino), 2),
             "calmar": round(float(calmar), 2),
+            "burke": ext_risk["burke"],
+            "martin": ext_risk["martin"],
+            "ulcer_index_pct": ext_risk["ulcer_index_pct"],
+            "cagr_ex_top5_pct": ext_risk["cagr_ex_top5_pct"],
+            "cagr_ex_top10_pct": ext_risk["cagr_ex_top10_pct"],
+            "cagr_ex_top20_pct": ext_risk["cagr_ex_top20_pct"],
+            "cagr_ex_best_year_pct": ext_risk["cagr_ex_best_year_pct"],
+            "best_year": ext_risk["best_year"],
+            "best_year_ret_pct": ext_risk["best_year_ret_pct"],
             "n_transitions": int(n_reg_switches),
             "n_total_trades": len(switches),
             "transitions_per_yr": round(n_reg_switches / years, 1),
@@ -1107,7 +1120,7 @@ class DashboardEngine:
                 "mode": "2-State Global Basket (K=3 Assets/State)",
                 "k_assets_per_state": 3,
                 "risk_basket": "TQQQ + UPRO + #1 Global Leader (EFA/EEM/EWJ/GLD)",
-                "def_basket": "Top-3 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_basket": "Top-3 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, SGOV)",
                 "def_sleeve": "60_20",
                 "rerank_def_days": 5,
             },
@@ -1141,7 +1154,7 @@ class DashboardEngine:
                 "k_assets_per_state": 4,
                 "aggr_basket": "62% TQQQ + 16% UPRO + 13% #1 Global + 9% #2 Global",
                 "bal_basket": "45% QLD + 25% SSO + 15% Global + 15% Bond/Staples",
-                "def_basket": "Top-4 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_basket": "Top-4 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, SGOV)",
                 "def_sleeve": "60_20",
                 "rerank_def_days": 5,
             },
@@ -1204,7 +1217,7 @@ class DashboardEngine:
                 "mode": "2-State Global Basket (K=2 Assets/State)",
                 "k_assets_per_state": 2,
                 "risk_basket": "TQQQ + UPRO / #1 Global Leader (2 Assets)",
-                "def_basket": "Top-2 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_basket": "Top-2 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, SGOV)",
                 "def_sleeve": "60_20",
                 "rerank_def_days": 5,
             },
@@ -1238,7 +1251,7 @@ class DashboardEngine:
                 "k_assets_per_state": 5,
                 "aggr_basket": "58% TQQQ + 15% UPRO + Top-3 Global/Macro (5 Assets)",
                 "bal_basket": "40% QLD + 20% SSO + 15% Global + 15% Bond #1 + 10% Bond #2 (5 Assets)",
-                "def_basket": "Top-5 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, BIL)",
+                "def_basket": "Top-5 Inv-Vol (TLT, IEF, GLD, XLU, XLP, XLE, SGOV)",
                 "def_sleeve": "60_20",
                 "rerank_def_days": 5,
             },
@@ -1280,13 +1293,46 @@ class DashboardEngine:
             assets_override=res_k5_ens["assets"],
         )
 
+        # 20-25. SGOV Cash-Only Core Suite (100% SGOV Cash-Equivalent Defensive)
+        sgov_suite = run_sgov_cash_suite(self.px_c, self.px_o, self.feats_anti, tc_bps=0.0)
+        sgov_payloads: List[Dict[str, Any]] = []
+        for s_key, s_obj in sgov_suite.items():
+            sgov_payloads.append(
+                build_strategy_payload(
+                    s_key,
+                    s_obj["label"],
+                    s_obj["short_label"],
+                    "SGOV Cash-Only Core",
+                    s_obj["color"],
+                    self.dates,
+                    self.all_dates,
+                    self.start_idx,
+                    s_obj["eq"],
+                    self.tqqq_eq,
+                    s_obj["st_arr"],
+                    ast_n3,
+                    self.asset_names,
+                    s_obj["reasons"],
+                    self.feats_anti,
+                    is_3state=s_obj["is_3state"],
+                    params_summary=s_obj["params"],
+                    close_mat=self.close_mat,
+                    open_mat=self.open_mat,
+                    precomputed_rob=self.perm_report.get(s_key),
+                    regimes_override=s_obj["regimes"],
+                    assets_override=s_obj["assets"],
+                )
+            )
+
         tqqq_dd = compute_drawdown_series(self.tqqq_eq)
         qqq_dd = compute_drawdown_series(self.qqq_eq)
         t_ret, t_cagr, t_mdd, t_sh, t_so, t_cal = compute_metrics_numba(self.tqqq_eq, 0)
         q_ret, q_cagr, q_mdd, q_sh, q_so, q_cal = compute_metrics_numba(self.qqq_eq, 0)
+        t_ext = compute_full_risk_telemetry(self.tqqq_eq, self.dates, top_n=10)
+        q_ext = compute_full_risk_telemetry(self.qqq_eq, self.dates, top_n=10)
 
         sleeve_eq: Dict[str, List[float]] = {}
-        all_sleeve_tickers = list(dict.fromkeys(list(GLOBAL_BASKET_ASSETS) + list(self.asset_names) + ["QQQ", "SPY"]))
+        all_sleeve_tickers = list(dict.fromkeys(list(GLOBAL_BASKET_ASSETS) + list(self.asset_names) + ["QQQ", "SPY", "SGOV"]))
         for ticker in all_sleeve_tickers:
             if ticker in self.px_c.columns:
                 c_series = self.px_c[ticker].values[self.loc0 :]
@@ -1332,6 +1378,15 @@ class DashboardEngine:
                         "sharpe": round(float(t_sh), 2),
                         "sortino": round(float(t_so), 2),
                         "calmar": round(float(t_cal), 2),
+                        "burke": t_ext["burke"],
+                        "martin": t_ext["martin"],
+                        "ulcer_index_pct": t_ext["ulcer_index_pct"],
+                        "cagr_ex_top5_pct": t_ext["cagr_ex_top5_pct"],
+                        "cagr_ex_top10_pct": t_ext["cagr_ex_top10_pct"],
+                        "cagr_ex_top20_pct": t_ext["cagr_ex_top20_pct"],
+                        "cagr_ex_best_year_pct": t_ext["cagr_ex_best_year_pct"],
+                        "best_year": t_ext["best_year"],
+                        "best_year_ret_pct": t_ext["best_year_ret_pct"],
                         "n_transitions": 0,
                         "transitions_per_yr": 0.0,
                         "pct_tqqq": 100.0,
@@ -1354,6 +1409,15 @@ class DashboardEngine:
                         "sharpe": round(float(q_sh), 2),
                         "sortino": round(float(q_so), 2),
                         "calmar": round(float(q_cal), 2),
+                        "burke": q_ext["burke"],
+                        "martin": q_ext["martin"],
+                        "ulcer_index_pct": q_ext["ulcer_index_pct"],
+                        "cagr_ex_top5_pct": q_ext["cagr_ex_top5_pct"],
+                        "cagr_ex_top10_pct": q_ext["cagr_ex_top10_pct"],
+                        "cagr_ex_top20_pct": q_ext["cagr_ex_top20_pct"],
+                        "cagr_ex_best_year_pct": q_ext["cagr_ex_best_year_pct"],
+                        "best_year": q_ext["best_year"],
+                        "best_year_ret_pct": q_ext["best_year_ret_pct"],
                         "n_transitions": 0,
                         "transitions_per_yr": 0.0,
                         "pct_tqqq": 0.0,
@@ -1362,11 +1426,54 @@ class DashboardEngine:
                     },
                 },
             },
-            "strategies": [s_g3, s_g2, s_g1, s_k2_2s, s_k5_3s, s_k5_ens, s_e2, s_e4, s_n2, s_n3, s_p1, s_p2, s_p3, s_bbw, s_rsi, s_mac, s_allw, s_3o, s_3m],
+            "strategies": sgov_payloads + [s_g3, s_g2, s_g1, s_k2_2s, s_k5_3s, s_k5_ens, s_e2, s_e4, s_n2, s_n3, s_p1, s_p2, s_p3, s_bbw, s_rsi, s_mac, s_allw, s_3o, s_3m],
         }
 
     def run_custom_2state(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Run a custom 2-State parameter set in <5ms and return a full strategy payload with robustness metrics."""
+        """Run a custom 2-State or Multi-Asset Global Basket parameter set in <5ms and return a full strategy payload."""
+        basket_k = int(params.get("basket_k_assets", 1))
+        basket_mode = int(params.get("basket_weight_mode", 0))
+        use_basket = bool(
+            basket_k >= 2
+            or basket_mode > 0
+            or str(params.get("use_global_basket", "")).lower() in ("true", "1", "yes")
+        )
+        if use_basket:
+            gb_mats = precompute_global_basket_matrices(self.px_c, self.px_o)
+            res_cb = run_custom_global_basket(self.start_idx, self.feats_anti, gb_mats, params)
+            mode_names = {
+                0: "Dynamic Signal %",
+                1: f"Custom {int(float(params.get('risk_leader_pct', 70)))}%/{int(float(params.get('def_leader_pct', 55)))}% Split",
+                2: f"Equal-Weight (1/{res_cb['k_assets']}) %",
+                3: "Inv-Vol Parity %",
+            }
+            m_lbl = mode_names.get(res_cb["weight_mode"], "Dynamic %")
+            st_lbl = "3-State" if res_cb["use_caution"] else "2-State"
+            dummy_ast = np.zeros(len(res_cb["st_arr"]), dtype=np.int32)
+            return build_strategy_payload(
+                "2state_custom",
+                f"Custom Basket {st_lbl} [K={res_cb['k_assets']} · {m_lbl}]",
+                f"Custom K={res_cb['k_assets']} ({m_lbl})",
+                "Live Lab",
+                "#F43F5E",
+                self.dates,
+                self.all_dates,
+                self.start_idx,
+                res_cb["eq"],
+                self.tqqq_eq,
+                res_cb["st_arr"],
+                dummy_ast,
+                self.asset_names,
+                res_cb["reasons"],
+                self.feats_anti,
+                is_3state=res_cb["use_caution"],
+                params_summary={**params, "k_assets_per_state": res_cb["k_assets"], "weight_mode": m_lbl, "def_sleeve": "60_20"},
+                close_mat=self.close_mat,
+                open_mat=self.open_mat,
+                regimes_override=res_cb["regimes"],
+                assets_override=res_cb["assets"],
+            )
+
         rerank = int(params.get("rerank_def_days", 0))
         use_rsi = bool(params.get("use_rsi_entry", False) or str(params.get("use_rsi_entry", "")).lower() in ("true", "1", "yes"))
         entry_rsi = float(params.get("entry_rsi_min", 36.0))

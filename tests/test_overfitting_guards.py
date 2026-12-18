@@ -21,6 +21,10 @@ from src.overfitting_guards import (
 )
 from src.synthetic_generator import generate_synthetic_levered, stitch_real_and_synthetic
 from src.tqqq_def_2step_backtest import (
+    compute_best_year_exclusion_cagr,
+    compute_extended_risk_metrics_numba,
+    compute_full_risk_telemetry,
+    compute_metrics_numba,
     precompute_signal_features,
     simulate_2state_extended_numba,
 )
@@ -225,6 +229,98 @@ class TestOverfittingGuards(unittest.TestCase):
         # Ensure valid RSI boundaries
         self.assertTrue(np.all(feats["rsi"] >= 0.0))
         self.assertTrue(np.all(feats["rsi"] <= 100.0))
+
+
+class TestExtendedRiskMetrics(unittest.TestCase):
+    def test_burke_and_martin_exact_math(self):
+        # Construct equity curve with 3 distinct drawdown episodes:
+        # Episode 1: 100 -> 80 (-20%) -> 120 (recovered)
+        # Episode 2: 120 -> 108 (-10%) -> 150 (recovered)
+        # Episode 3: 150 -> 135 (-10%, unrecovered at end)
+        eq = np.array([100.0, 90.0, 80.0, 100.0, 120.0, 108.0, 150.0, 135.0], dtype=np.float64)
+        burke, martin, ui_pct, ex_top2 = compute_extended_risk_metrics_numba(eq, top_n=2)
+
+        m = len(eq)
+        cagr_dec = (eq[-1] / eq[0]) ** (252.0 / (m - 1)) - 1.0
+        cagr_pct = cagr_dec * 100.0
+
+        # Exact Burke denominator: sqrt(0.20^2 + 0.10^2 + 0.10^2)
+        expected_burke = cagr_dec / math.sqrt(0.20**2 + 0.10**2 + 0.10**2)
+        self.assertAlmostEqual(burke, expected_burke, places=6)
+
+        # Exact Ulcer Index & Martin Ratio
+        peaks = np.maximum.accumulate(eq)
+        dds_pct = (peaks - eq) / peaks * 100.0
+        expected_ui = math.sqrt(float(np.mean(dds_pct**2)))
+        expected_martin = cagr_pct / expected_ui
+        self.assertAlmostEqual(ui_pct, expected_ui, places=6)
+        self.assertAlmostEqual(martin, expected_martin, places=6)
+
+        # Exact Top-2 positive day exclusion
+        rets = eq[1:] / eq[:-1] - 1.0
+        sorted_r = np.sort(rets)
+        kept = sorted_r[:-2]  # both largest returns are positive (+25%, +38.89%)
+        expected_ex_top2 = (float(np.prod(1.0 + kept)) ** (252.0 / (m - 1)) - 1.0) * 100.0
+        self.assertAlmostEqual(ex_top2, expected_ex_top2, places=6)
+        self.assertLess(ex_top2, cagr_pct)
+
+    def test_top_n_exclusion_does_not_drop_negative_days(self):
+        # Monotonically declining curve: all daily returns are negative
+        eq = np.array([100.0, 95.0, 90.0, 85.0, 80.0, 75.0], dtype=np.float64)
+        _, _, _, ex_top3 = compute_extended_risk_metrics_numba(eq, top_n=3)
+        _, headline_cagr, _, _, _, _ = compute_metrics_numba(eq, 0)
+        self.assertAlmostEqual(ex_top3, headline_cagr, places=6)
+
+    def test_best_year_exclusion_cagr_and_single_year_guard(self):
+        # 3 calendar years (252 trading days each):
+        # 2021: +10%, 2022: +100% (best year), 2023: +21%
+        r21 = (1.10 ** (1.0 / 252.0)) - 1.0
+        r22 = (2.00 ** (1.0 / 252.0)) - 1.0
+        r23 = (1.21 ** (1.0 / 252.0)) - 1.0
+        rets = np.concatenate([
+            np.full(252, r21),
+            np.full(252, r22),
+            np.full(252, r23),
+        ])
+        eq = np.concatenate([[1.0], np.cumprod(1.0 + rets)])
+        dates = (
+            ["2020-12-31"]
+            + [f"2021-01-{(i % 28) + 1:02d}" for i in range(252)]
+            + [f"2022-01-{(i % 28) + 1:02d}" for i in range(252)]
+            + [f"2023-01-{(i % 28) + 1:02d}" for i in range(252)]
+        )
+
+        res = compute_best_year_exclusion_cagr(eq, dates)
+        self.assertEqual(res["best_year"], "2022")
+        self.assertAlmostEqual(res["best_year_ret_pct"], 100.0, places=1)
+        # Remaining 2 years: 1.10 * 1.21 = 1.331 over 504 days => geometric mean = sqrt(1.331) - 1 = 15.369%
+        expected_cagr = ((1.10 * 1.21) ** 0.5 - 1.0) * 100.0
+        self.assertAlmostEqual(res["cagr_ex_best_year"], expected_cagr, places=1)
+
+        # Single-year curve must return None
+        single_res = compute_best_year_exclusion_cagr(eq[:200], dates[:200])
+        self.assertIsNone(single_res["cagr_ex_best_year"])
+        self.assertIsNone(single_res["best_year"])
+
+    def test_full_risk_telemetry_monotonic_exclusions(self):
+        rng = np.random.default_rng(7)
+        rets = rng.normal(0.0020, 0.010, 756)
+        rets[50] = 0.12
+        rets[200] = 0.10
+        rets[400] = 0.09
+        eq = np.concatenate([[1.0], np.cumprod(1.0 + rets)])
+        dates = [f"{2020 + i // 252}-06-15" for i in range(len(eq))]
+        tel = compute_full_risk_telemetry(eq, dates, top_n=10)
+        _, headline_cagr, _, _, _, _ = compute_metrics_numba(eq, 0)
+
+        self.assertGreater(tel["burke"], 0.0)
+        self.assertGreater(tel["martin"], 0.0)
+        self.assertGreater(tel["ulcer_index_pct"], 0.0)
+        self.assertLessEqual(tel["cagr_ex_top20_pct"], tel["cagr_ex_top10_pct"])
+        self.assertLessEqual(tel["cagr_ex_top10_pct"], tel["cagr_ex_top5_pct"])
+        self.assertLessEqual(tel["cagr_ex_top5_pct"], round(headline_cagr, 2))
+        self.assertIsNotNone(tel["cagr_ex_best_year_pct"])
+        self.assertIn(tel["best_year"], {"2020", "2021", "2022", "2023"})
 
 
 if __name__ == "__main__":

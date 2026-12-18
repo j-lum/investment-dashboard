@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.tqqq_def_2step_backtest import (
     compute_defensive_picks,
+    compute_full_risk_telemetry,
     compute_metrics_numba,
     download_market_data,
     precompute_signal_features,
@@ -413,7 +414,7 @@ def run_dual_engine_strategy(
     n = len(st1)
     weights = np.zeros((n, 7), dtype=np.float64)
     full_regimes = ["DEF"] * n
-    full_assets = ["BIL"] * n
+    full_assets = ["SGOV"] * n
     full_reasons = [""] * n
 
     for i in range(s_idx, n):
@@ -547,6 +548,7 @@ def update_robustness_report_with_anti_overfit() -> None:
     block_starts = np.arange(0, m_len, 20)
     for key, name, fam, eq, w_mat, stab, noise_ret, worst_ndd, sw_yr in entries:
         t_ret, cagr, mdd, shp, _, cal = compute_metrics_numba(eq, int(sw_yr * 26.5))
+        ext_r = compute_full_risk_telemetry(eq, all_dates[loc0:], top_n=10)
         bc, bd, bcal, bmk = bootstrap_strategy_returns_numba(eq, tqqq_eq, 20, 1000, True, 42)
         b_res = summarize_bootstrap_results(bc, bd, bcal, bmk)
         dsr_res = compute_psr_and_dsr(eq, n_trials_evaluated=1500)
@@ -581,6 +583,12 @@ def update_robustness_report_with_anti_overfit() -> None:
             "max_dd_%": round(float(mdd), 2),
             "sharpe": round(float(shp), 2),
             "calmar": round(float(cal), 2),
+            "burke": ext_r["burke"],
+            "martin": ext_r["martin"],
+            "ulcer_index_%": ext_r["ulcer_index_pct"],
+            "cagr_ex_top10_%": ext_r["cagr_ex_top10_pct"],
+            "cagr_ex_best_yr_%": ext_r["cagr_ex_best_year_pct"],
+            "best_year": ext_r["best_year"],
             "switches_per_yr": round(float(sw_yr), 1),
             "boot_p5_cagr": b_res["boot_cagr_p5"],
             "boot_p50_cagr": b_res["boot_cagr_p50"],
