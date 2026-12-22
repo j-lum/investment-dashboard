@@ -1,27 +1,27 @@
 {
-  "timestamp": "2026-12-19T00:25:40.535537+00:00",
-  "latest_market_date": "2026-12-18",
+  "timestamp": "2026-12-22T02:39:52.720966+00:00",
+  "latest_market_date": "2026-12-21",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
-  "has_change": false,
-  "action": "MAINTAIN HOLDING: 100% TLT (DEF)",
-  "instruction": "No action required. Keep existing 100% position in TLT.",
+  "has_change": true,
+  "action": "DEFENSIVE ROTATION: Switch TLT -> XLU",
+  "instruction": "At next market open, rotate defensive sleeve: sell TLT and buy 100% XLU.",
   "current_state": {
     "regime": "DEF",
     "asset": "TLT"
   },
   "next_state": {
     "regime": "DEF",
-    "asset": "TLT",
-    "trigger_reason": ""
+    "asset": "XLU",
+    "trigger_reason": "DEF Sleeve Rotation (TLT -> XLU, 5d Re-Rank)"
   },
   "active_block": {
     "block_id": 262,
     "start_date": "2026-12-15",
-    "days_active": 4,
-    "return_pct": -2.06,
-    "tqqq_return_pct": 22.29,
-    "alpha_vs_tqqq_pct": -24.35,
+    "days_active": 5,
+    "return_pct": -2.11,
+    "tqqq_return_pct": 22.99,
+    "alpha_vs_tqqq_pct": -25.1,
     "trigger_reason": "DEF Sleeve Rotation (XLU -> TLT, 5d Re-Rank)"
   },
   "actual_era_stats": {
@@ -32,7 +32,7 @@
       "win_rate": 51.9,
       "avg_win": 15.04,
       "avg_loss": -3.88,
-      "payoff": 3.88
+      "payoff": 3.87
     },
     "tqqq_blocks": {
       "count": 42,
