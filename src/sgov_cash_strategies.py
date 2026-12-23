@@ -579,7 +579,11 @@ def run_full_sgov_backtest(save_reports: bool = True) -> pd.DataFrame:
         _, c0, dd0, sh0, so0, cal0 = compute_metrics_numba(r0["eq"], r0["n_trades"])
         t5, c5, dd5, sh5, so5, cal5 = compute_metrics_numba(r5["eq"], r5["n_trades"])
         _, c10, dd10, sh10, so10, cal10 = compute_metrics_numba(r10["eq"], r10["n_trades"])
-        ext5 = compute_full_risk_telemetry(r5["eq"], list(d_arr), top_n=10)
+        reg_seq = [r5["regimes"][loc0 + j - 1] for j in range(m_len)]
+        ast_seq = [r5["assets"][loc0 + j - 1] for j in range(m_len)]
+        ext5 = compute_full_risk_telemetry(
+            r5["eq"], list(d_arr), top_n=10, regimes=reg_seq, assets=ast_seq, sgov_eq=sgov_eq
+        )
 
         tr_yr = r5["n_trades"] / yrs_total
         sgov_pct = float(np.mean(r5["weights"][loc0 - 1 : -1, -1])) * 100.0
@@ -657,6 +661,14 @@ def run_full_sgov_backtest(save_reports: bool = True) -> pd.DataFrame:
             "cagr_ex_best_yr_%": ext5["cagr_ex_best_year_pct"],
             "best_year": ext5["best_year"],
             "best_year_ret_%": ext5["best_year_ret_pct"],
+            "worst_year": ext5["worst_year"],
+            "worst_year_ret_%": ext5["worst_year_ret_pct"],
+            "max_tuw_days": ext5["max_tuw_days"],
+            "pos_roll_12m_%": ext5["pos_roll_12m_pct"],
+            "def_only_cagr_%": ext5["def_only_cagr_pct"],
+            "def_vs_sgov_%": ext5["def_vs_sgov_pct"],
+            "whipsaw_drag_%/yr": ext5["whipsaw_drag_ppy"],
+            "whipsaw_rate_%": ext5["whipsaw_rate_pct"],
             "switches_per_yr": round(float(tr_yr), 1),
             "sgov_time_%": round(float(sgov_pct), 1),
             "syn_99_10_cagr": round(e_syn["cagr"], 2),
@@ -780,6 +792,8 @@ def run_full_sgov_backtest(save_reports: bool = True) -> pd.DataFrame:
         rob_cols = [
             "key", "name", "family", "total_return_%", "multiple", "cagr_%", "max_dd_%", "sharpe", "calmar",
             "burke", "martin", "ulcer_index_%", "cagr_ex_top10_%", "cagr_ex_best_yr_%", "best_year",
+            "worst_year", "worst_year_ret_%", "max_tuw_days", "pos_roll_12m_%",
+            "def_only_cagr_%", "def_vs_sgov_%", "whipsaw_drag_%/yr", "whipsaw_rate_%",
             "switches_per_yr", "boot_p5_cagr", "boot_p50_cagr", "boot_tail_worst_dd", "boot_win_rate_%",
             "stability_ratio", "cliff_flag", "dsr", "shuff_p_value", "shuff_z_score", "shuff_pass",
             "noise_cagr_retention", "worst_noisy_dd", "noise_fragility_flag", "crisis_cagr", "crisis_sharpe",

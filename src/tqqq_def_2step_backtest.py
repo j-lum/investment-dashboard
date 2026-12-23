@@ -819,17 +819,66 @@ def compute_extended_risk_metrics_numba(
     return burke, martin, ulcer_index_pct, cagr_ex_top_n
 
 
+@njit(cache=True)
+def compute_tuw_and_roll12m_numba(eq: np.ndarray) -> Tuple[int, float, float]:
+    """
+    Compute:
+      1. `max_tuw_days`: longest continuous trading-day stretch spent strictly below prior equity peak.
+      2. `pos_roll_12m_pct`: % of rolling 252-trading-day windows with positive return (`nan` if `len(eq) <= 252`).
+      3. `worst_roll_12m_pct`: worst rolling 252-trading-day return % (`nan` if `len(eq) <= 252`).
+    """
+    m = len(eq)
+    if m <= 1:
+        return 0, math.nan, math.nan
+
+    peak = eq[0]
+    cur_tuw = 0
+    max_tuw = 0
+    for i in range(m):
+        v = eq[i]
+        if v >= peak:
+            peak = v
+            cur_tuw = 0
+        else:
+            cur_tuw += 1
+            if cur_tuw > max_tuw:
+                max_tuw = cur_tuw
+
+    if m > 252:
+        n_roll = m - 252
+        pos_cnt = 0
+        min_r12 = 1e18
+        for k in range(n_roll):
+            r12 = eq[k + 252] / eq[k] - 1.0
+            if r12 > 0.0:
+                pos_cnt += 1
+            if r12 < min_r12:
+                min_r12 = r12
+        pos_roll_pct = (pos_cnt / n_roll) * 100.0
+        worst_roll_pct = min_r12 * 100.0
+    else:
+        pos_roll_pct = math.nan
+        worst_roll_pct = math.nan
+
+    return max_tuw, pos_roll_pct, worst_roll_pct
+
+
 def compute_best_year_exclusion_cagr(
     eq: np.ndarray, dates: List[str]
 ) -> Dict[str, Any]:
     """
     Compute annualized CAGR after removing the single highest-returning calendar year
-    from the equity curve (annualizing over the remaining trading days).
-    Returns `{'cagr_ex_best_year': float|None, 'best_year': str|None, 'best_year_ret_pct': float|None}`.
+    from the equity curve (annualizing over the remaining trading days), plus worst calendar year.
     """
     m = len(eq)
     if m <= 2 or not dates or len(dates) != m:
-        return {"cagr_ex_best_year": None, "best_year": None, "best_year_ret_pct": None}
+        return {
+            "cagr_ex_best_year": None,
+            "best_year": None,
+            "best_year_ret_pct": None,
+            "worst_year": None,
+            "worst_year_ret_pct": None,
+        }
 
     rets = eq[1:] / eq[:-1] - 1.0
     years = [str(d)[:4] for d in dates[1:]]
@@ -840,8 +889,18 @@ def compute_best_year_exclusion_cagr(
         yr_prod[y] = yr_prod.get(y, 1.0) * (1.0 + float(r))
         yr_cnt[y] = yr_cnt.get(y, 0) + 1
 
+    cand_worst_yrs = [y for y, cnt in yr_cnt.items() if cnt >= 20] or list(yr_prod.keys())
+    worst_yr = min(cand_worst_yrs, key=lambda y: yr_prod[y]) if cand_worst_yrs else None
+    worst_yr_ret = (yr_prod[worst_yr] - 1.0) * 100.0 if worst_yr is not None else None
+
     if len(yr_prod) < 2:
-        return {"cagr_ex_best_year": None, "best_year": None, "best_year_ret_pct": None}
+        return {
+            "cagr_ex_best_year": None,
+            "best_year": None,
+            "best_year_ret_pct": None,
+            "worst_year": worst_yr,
+            "worst_year_ret_pct": round(float(worst_yr_ret), 2) if worst_yr_ret is not None else None,
+        }
 
     best_yr = max(yr_prod.keys(), key=lambda y: yr_prod[y])
     best_yr_ret = (yr_prod[best_yr] - 1.0) * 100.0
@@ -863,19 +922,135 @@ def compute_best_year_exclusion_cagr(
         "cagr_ex_best_year": round(float(cagr_ex), 2) if cagr_ex is not None else None,
         "best_year": best_yr,
         "best_year_ret_pct": round(float(best_yr_ret), 2),
+        "worst_year": worst_yr,
+        "worst_year_ret_pct": round(float(worst_yr_ret), 2) if worst_yr_ret is not None else None,
+    }
+
+
+def _normalize_holding_tickers(ast_raw: str, fallback_reg: str) -> str:
+    """Normalize a holding string by stripping percentage weights and sorting constituent tickers."""
+    if not ast_raw:
+        return fallback_reg
+    tokens: List[str] = []
+    for part in str(ast_raw).replace("/", "+").split("+"):
+        clean = part.strip()
+        if "%" in clean:
+            clean = clean.split("%", 1)[1].strip()
+        tk = "".join(ch for ch in clean.upper() if ch.isalnum())
+        if tk:
+            tokens.append(tk)
+    return "+".join(sorted(set(tokens))) if tokens else fallback_reg
+
+
+def compute_def_and_whipsaw_telemetry(
+    eq: np.ndarray,
+    regimes: Optional[List[str]] = None,
+    assets: Optional[List[str]] = None,
+    sgov_eq: Optional[np.ndarray] = None,
+    max_whipsaw_days: int = 10,
+) -> Dict[str, Any]:
+    """
+    Compute:
+      1. `def_only_cagr_pct` & `def_vs_sgov_pct`: annualized return strictly across full pure `DEF`
+         sessions (`regimes[i] == 'DEF' and regimes[i-1] == 'DEF'`, excluding pre-open equity overnight
+         gap on transition-in morning, while capturing all within-DEF rotations) vs `SGOV` on same days.
+      2. `whipsaw_drag_ppy` (`%/yr`), `whipsaw_rate_pct`, `whipsaw_count`: annualized drag and hit rate
+         of completed short-lived constituent spells (`days <= max_whipsaw_days`) that exited at a loss
+         (normalizing away pure percentage-weight drift on identical basket constituents).
+    """
+    m = len(eq)
+    if m <= 1 or regimes is None or len(regimes) != m:
+        return {
+            "def_only_cagr_pct": None,
+            "def_vs_sgov_pct": None,
+            "def_active_days": 0,
+            "whipsaw_drag_ppy": 0.0,
+            "whipsaw_rate_pct": 0.0,
+            "whipsaw_count": 0,
+        }
+
+    has_sgov = sgov_eq is not None and len(sgov_eq) == m
+    def_prod = 1.0
+    sgov_def_prod = 1.0
+    def_cnt = 0
+
+    for i in range(1, m):
+        if regimes[i] == "DEF" and regimes[i - 1] == "DEF":
+            r_s = float(eq[i] / eq[i - 1] - 1.0)
+            def_prod *= max(1e-9, 1.0 + r_s)
+            def_cnt += 1
+            if has_sgov:
+                r_g = float(sgov_eq[i] / sgov_eq[i - 1] - 1.0)
+                sgov_def_prod *= max(1e-9, 1.0 + r_g)
+
+    if def_cnt >= 5:
+        def_cagr = ((def_prod ** (252.0 / def_cnt)) - 1.0) * 100.0 if def_prod > 1e-12 else -100.0
+        if has_sgov:
+            sgov_cagr = ((sgov_def_prod ** (252.0 / def_cnt)) - 1.0) * 100.0 if sgov_def_prod > 1e-12 else -100.0
+            def_vs_sgov = round(float(def_cagr - sgov_cagr), 2)
+        else:
+            def_vs_sgov = None
+        def_cagr_out = round(float(def_cagr), 2)
+    else:
+        def_cagr_out = None
+        def_vs_sgov = None
+
+    raw_assets = assets if (assets is not None and len(assets) == m) else regimes
+    norm_seq = [_normalize_holding_tickers(raw_assets[i], regimes[i]) for i in range(m)]
+    b_start = 0
+    completed_cnt = 0
+    whipsaw_cnt = 0
+    whipsaw_prod = 1.0
+
+    for j in range(1, m + 1):
+        if j == m or regimes[j] != regimes[b_start] or norm_seq[j] != norm_seq[b_start]:
+            b_end = j - 1
+            if b_end < m - 1:  # completed spell (exited before end of sample)
+                days = b_end - b_start + 1
+                base_eq = float(eq[b_start - 1]) if b_start > 0 else float(eq[0])
+                r_blk = float(eq[b_end] / base_eq - 1.0) if base_eq > 0 else 0.0
+                completed_cnt += 1
+                if days <= max_whipsaw_days and r_blk < 0.0:
+                    whipsaw_cnt += 1
+                    whipsaw_prod *= max(1e-9, 1.0 + r_blk)
+            b_start = j
+
+    years = max(1.0 / 252.0, (m - 1) / 252.0)
+    whipsaw_drag = ((whipsaw_prod ** (1.0 / years)) - 1.0) * 100.0 if whipsaw_cnt > 0 else 0.0
+    whipsaw_rate = (whipsaw_cnt / completed_cnt) * 100.0 if completed_cnt > 0 else 0.0
+
+    return {
+        "def_only_cagr_pct": def_cagr_out,
+        "def_vs_sgov_pct": def_vs_sgov,
+        "def_active_days": int(def_cnt),
+        "whipsaw_drag_ppy": round(float(whipsaw_drag), 2),
+        "whipsaw_rate_pct": round(float(whipsaw_rate), 1),
+        "whipsaw_count": int(whipsaw_cnt),
     }
 
 
 def compute_full_risk_telemetry(
-    eq: np.ndarray, dates: List[str], top_n: int = 10
+    eq: np.ndarray,
+    dates: List[str],
+    top_n: int = 10,
+    regimes: Optional[List[str]] = None,
+    assets: Optional[List[str]] = None,
+    sgov_eq: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
-    """Compute Burke, Martin (UPI), Ulcer Index, Top-5/10/20 Day Exclusion CAGR, and Best-Year Exclusion CAGR."""
+    """
+    Compute Burke, Martin (UPI), Ulcer Index, Top-5/10/20 Day Exclusion CAGR,
+    Best-Year Exclusion CAGR, Worst Calendar Year, Max Time Under Water,
+    % Positive Rolling 12M, DEF-Only CAGR (vs SGOV), and Whipsaw Drag (<=10d losing blocks).
+    """
     eq_arr = np.asarray(eq, dtype=np.float64)
     burke, martin, ui_pct, ex_top_n = compute_extended_risk_metrics_numba(eq_arr, top_n)
     _, _, _, ex_top5 = compute_extended_risk_metrics_numba(eq_arr, 5)
     _, _, _, ex_top10 = compute_extended_risk_metrics_numba(eq_arr, 10)
     _, _, _, ex_top20 = compute_extended_risk_metrics_numba(eq_arr, 20)
+    max_tuw, pos_r12, worst_r12 = compute_tuw_and_roll12m_numba(eq_arr)
     by_res = compute_best_year_exclusion_cagr(eq_arr, dates)
+    sgov_arr = np.asarray(sgov_eq, dtype=np.float64) if sgov_eq is not None else None
+    dw_res = compute_def_and_whipsaw_telemetry(eq_arr, regimes=regimes, assets=assets, sgov_eq=sgov_arr)
     return {
         "burke": round(float(burke), 2),
         "martin": round(float(martin), 2),
@@ -888,6 +1063,18 @@ def compute_full_risk_telemetry(
         "cagr_ex_best_year_pct": by_res["cagr_ex_best_year"],
         "best_year": by_res["best_year"],
         "best_year_ret_pct": by_res["best_year_ret_pct"],
+        "worst_year": by_res["worst_year"],
+        "worst_year_ret_pct": by_res["worst_year_ret_pct"],
+        "max_tuw_days": int(max_tuw),
+        "max_tuw_months": round(float(max_tuw) / 21.0, 1),
+        "pos_roll_12m_pct": round(float(pos_r12), 1) if not math.isnan(pos_r12) else None,
+        "worst_roll_12m_pct": round(float(worst_r12), 2) if not math.isnan(worst_r12) else None,
+        "def_only_cagr_pct": dw_res["def_only_cagr_pct"],
+        "def_vs_sgov_pct": dw_res["def_vs_sgov_pct"],
+        "def_active_days": dw_res["def_active_days"],
+        "whipsaw_drag_ppy": dw_res["whipsaw_drag_ppy"],
+        "whipsaw_rate_pct": dw_res["whipsaw_rate_pct"],
+        "whipsaw_count": dw_res["whipsaw_count"],
     }
 
 

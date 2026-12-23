@@ -279,6 +279,9 @@ def run_full_analysis():
     qqq_eq = qqq_close[loc0:] / qqq_open[loc0]
     q_ret, q_cagr, q_mdd, q_sh, _, q_cal = compute_metrics_numba(qqq_eq, 0)
 
+    cash_tk = "SGOV" if "SGOV" in px_c.columns else "BIL"
+    sgov_eq = px_c[cash_tk].values[loc0:] / px_o[cash_tk].values[loc0]
+
     print(f"Benchmarks over sample: TQQQ CAGR={t_cagr:.2f}% (MaxDD={t_mdd:.2f}%) | QQQ CAGR={q_cagr:.2f}% (MaxDD={q_mdd:.2f}%)\n")
 
     # Candidates
@@ -365,8 +368,13 @@ def run_full_analysis():
         # 6. Crisis vs Bull Regime Invariance
         reg_disc = evaluate_regime_discrepancy(dates, eq, tqqq_eq, s_idx)
 
-        # 7. Burke, Martin (UPI), Top-N Day & Best-Year Exclusion CAGR
-        ext_r = compute_full_risk_telemetry(eq, dates[loc0:], top_n=10)
+        # 7. Burke, Martin (UPI), Top-N Day, Best/Worst Year, TUW, Rolling 12M, DEF-Only CAGR & Whipsaw Drag
+        m_eq = len(eq)
+        reg_seq = ["TQQQ" if int(st[loc0 + j - 1]) == 1 else "DEF" for j in range(m_eq)]
+        ast_seq = [asset_names[int(ast[loc0 + j - 1])] for j in range(m_eq)]
+        ext_r = compute_full_risk_telemetry(
+            eq, dates[loc0:], top_n=10, regimes=reg_seq, assets=ast_seq, sgov_eq=sgov_eq
+        )
 
         results.append({
             "key": key,
@@ -384,6 +392,14 @@ def run_full_analysis():
             "cagr_ex_top10_%": ext_r["cagr_ex_top10_pct"],
             "cagr_ex_best_yr_%": ext_r["cagr_ex_best_year_pct"],
             "best_year": ext_r["best_year"],
+            "worst_year": ext_r["worst_year"],
+            "worst_year_ret_%": ext_r["worst_year_ret_pct"],
+            "max_tuw_days": ext_r["max_tuw_days"],
+            "pos_roll_12m_%": ext_r["pos_roll_12m_pct"],
+            "def_only_cagr_%": ext_r["def_only_cagr_pct"],
+            "def_vs_sgov_%": ext_r["def_vs_sgov_pct"],
+            "whipsaw_drag_%/yr": ext_r["whipsaw_drag_ppy"],
+            "whipsaw_rate_%": ext_r["whipsaw_rate_pct"],
             "switches_per_yr": t_per_yr,
             # Bootstrap
             "boot_p5_cagr": boot["boot_cagr_p5"],

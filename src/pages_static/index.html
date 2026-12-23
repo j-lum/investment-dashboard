@@ -1,0 +1,1867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Regime Strategy Monitor — Daily Holdings &amp; Next-Open Moves</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="workbench-shell">
+    <!-- Top Sticky Telemetry & Period Command Bar -->
+    <header class="topbar" role="banner">
+      <div class="topbar-brand">
+        <svg class="brand-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="1" y="2" width="4" height="12" fill="#10B981" />
+          <rect x="6" y="5" width="4" height="9" fill="#F59E0B" />
+          <rect x="11" y="3" width="4" height="11" fill="#38BDF8" />
+        </svg>
+        <h1 class="brand-title">Regime Switching Strategy Monitor</h1>
+        <span class="meta-chip" id="sampleRangeChip">Loading market sessions...</span>
+        <span class="meta-chip pages-freshness-chip" id="pagesRefreshChip">Daily Snapshot</span>
+      </div>
+
+      <div class="topbar-controls" role="toolbar" aria-label="Timeframe, zoom, and chart scale controls">
+        <div class="control-group" role="group" aria-label="Common time denominations">
+          <button type="button" class="seg-btn" data-denom="1W" title="Last 1 Week (5 trading days) of active window">1W</button>
+          <button type="button" class="seg-btn" data-denom="1M" title="Last 1 Month (21 trading days) of active window">1M</button>
+          <button type="button" class="seg-btn" data-denom="3M" title="Last 3 Months (63 trading days)">3M</button>
+          <button type="button" class="seg-btn" data-denom="6M" title="Last 6 Months (126 trading days)">6M</button>
+          <button type="button" class="seg-btn" data-denom="YTD" title="Year-to-date">YTD</button>
+          <button type="button" class="seg-btn" data-denom="1Y" title="Last 1 Year (252 trading days)">1Y</button>
+          <button type="button" class="seg-btn" data-denom="3Y" title="Last 3 Years">3Y</button>
+          <button type="button" class="seg-btn" data-denom="5Y" title="Last 5 Years">5Y</button>
+          <button type="button" class="seg-btn" data-denom="MAX" title="Full Extended Sample (1999–2026)">MAX</button>
+        </div>
+
+        <div class="date-range-group" role="group" aria-label="Custom date range and stress regimes">
+          <label class="sr-only" for="regimePresetSelect">Historical Regime Window</label>
+          <select id="regimePresetSelect" class="compact-select" aria-label="Select historical market regime window">
+            <option value="">Regime Presets...</option>
+            <option value="ACTUAL" selected>Actual TQQQ Era (2010 → Latest)</option>
+            <option value="ALL">Full Extended (1999 → Latest)</option>
+            <option value="DOTCOM">2000–2002 Dot-Com Crash</option>
+            <option value="GFC">2007–2009 Global Financial Crisis</option>
+            <option value="SYNTH">Synthetic Era (1999–2010)</option>
+            <option value="COVID">2020 COVID Crash</option>
+            <option value="BEAR22">2022 Rate Bear</option>
+            <option value="POST23">2023 → Latest Walk-Forward</option>
+            <option value="Y25_26">2025 → Latest Tariff Shock</option>
+          </select>
+          <label class="sr-only" for="customStartDate">Start Date</label>
+          <input type="date" id="customStartDate" class="compact-date" aria-label="Custom start date" />
+          <span class="vs-label">→</span>
+          <label class="sr-only" for="customEndDate">End Date</label>
+          <input type="date" id="customEndDate" class="compact-date" aria-label="Custom end date" />
+        </div>
+
+        <div class="control-group" role="group" aria-label="Zoom controls">
+          <button type="button" class="seg-btn" id="zoomInBtn" title="Zoom in (or drag / scroll wheel on ribbon &amp; chart)">Zoom +</button>
+          <button type="button" class="seg-btn" id="zoomOutBtn" title="Zoom out">Zoom −</button>
+          <button type="button" class="seg-btn" id="zoomResetBtn" title="Reset zoom to full sample (or double-click chart)">Reset</button>
+        </div>
+
+        <div class="control-group" role="group" aria-label="Chart y-axis scale">
+          <button type="button" class="seg-btn active" data-scale="log">Log ($1k)</button>
+          <button type="button" class="seg-btn" data-scale="linear">Linear ($)</button>
+        </div>
+
+        <div class="control-group" role="group" aria-label="Timeline grid dividers visibility">
+          <button type="button" class="seg-btn active" id="toggleGridBtn" title="Toggle monthly/yearly vertical timeline grid dividers">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:3px" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="9" y1="3" x2="9" y2="21" stroke-dasharray="2 2"></line>
+              <line x1="15" y1="3" x2="15" y2="21" stroke-dasharray="2 2"></line>
+            </svg>
+            Grid: On
+          </button>
+        </div>
+
+        <div class="control-group" role="group" aria-label="Switch marker visibility">
+          <button type="button" class="seg-btn active" id="toggleMarkersBtn" title="Pin state-switch markers onto focus strategy curve">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M6 1L11 6L6 11L1 6L6 1Z" stroke="currentColor" stroke-width="1.3" />
+            </svg>
+            Markers: On
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Full-Width Static Strategy Monitor Workspace (No Compute Rail) -->
+    <div class="workbench-body pages-full-width" id="workbenchBody">
+      <main class="telemetry-workspace">
+        <!-- Daily Close Evaluation & Next-Open Execution Summary Strip -->
+        <section class="daily-next-move-strip" id="dailyNextMoveStrip" aria-label="Latest market close signal and next-open strategy moves">
+          <div class="daily-next-left">
+            <span class="daily-next-session">Evaluating latest market close...</span>
+          </div>
+        </section>
+
+        <!-- Workbench Primary Mode Tab Bar -->
+        <div class="wb-tabbar" aria-label="Workbench workspace navigation">
+          <div class="wb-tablist-wrap">
+            <div class="wb-tablist" role="tablist" aria-label="Workbench views">
+              <button
+                type="button"
+                class="wb-tab active"
+                id="wbTabBacktest"
+                role="tab"
+                aria-selected="true"
+                aria-controls="wbPanelBacktest"
+                data-wb-tab="backtest"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                  <path d="M1.5 6H14.5M5.5 6V13.5" />
+                </svg>
+                <span>Backtest &amp; Strategy Selector</span>
+                <span class="wb-tab-badge wb-tab-badge-muted" id="wbCatalogCountBadge">25</span>
+              </button>
+              <button
+                type="button"
+                class="wb-tab"
+                id="wbTabTelemetry"
+                role="tab"
+                aria-selected="false"
+                aria-controls="wbPanelTelemetry"
+                tabindex="-1"
+                data-wb-tab="telemetry"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M1.5 12.5L5.5 8L8.5 10.5L14.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M1.5 3.5H14.5" stroke-opacity="0.45" />
+                </svg>
+                <span>Regime Telemetry &amp; Charts</span>
+                <span class="wb-tab-badge wb-tab-badge-muted" id="rosterActiveBadge">Loading...</span>
+              </button>
+            </div>
+            <div class="roster-live-summary" id="rosterLiveSummary" aria-label="Active strategies current holdings summary"></div>
+          </div>
+
+          <div class="wb-tabbar-actions">
+            <div class="roster-quick-pills" role="group" aria-label="Quick strategy presets">
+              <button type="button" class="roster-preset-btn roster-preset-sgov" data-roster-preset="sgov_cash" title="Show only SGOV Cash-Only defensive strategies (zero defensive rotation whipsaw)">SGOV Cash-Only</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="core" title="Show top recommended strategies across SGOV Cash-Only, Global Baskets, and Dual-Engine Ensembles">Recommended</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="global_basket" title="Show Global Multi-Asset Basket strategies (G1, G2, G3) and Dual-Engine Ensembles (E2, E4)">Global Baskets</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="anti_overfit" title="Show SGOV Cash-Only + Anti-Overfit breakthroughs">Anti-Overfit</button>
+              <button type="button" class="roster-preset-btn" data-roster-preset="all" title="Show every strategy in the catalog">All</button>
+              <button type="button" class="roster-preset-btn roster-clear-btn" data-roster-preset="tqqq_only" title="Hide all strategies and compare Buy &amp; Hold TQQQ only">TQQQ Only</button>
+            </div>
+            <button type="button" class="wb-tab-jump-btn" id="wbQuickSwitchTabBtn" title="Open Regime Telemetry &amp; Charts with your selected strategies">
+              <span id="wbQuickSwitchTabLabel">View Selected on Charts →</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB PANEL 1: Unified Backtest Matrix & Strategy Selector -->
+        <div
+          id="wbPanelBacktest"
+          class="wb-tabpanel"
+          role="tabpanel"
+          aria-labelledby="wbTabBacktest"
+        >
+          <section class="strategy-roster-section matrix-selector-deck" id="strategyRosterSection" aria-label="Backtest matrix and strategy selector controls">
+            <!-- Band 1: Search, Family, Sort, Scope & Benchmarks -->
+            <div class="roster-controls-primary">
+              <div class="roster-search-wrap">
+                <svg class="roster-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+                </svg>
+                <label class="sr-only" for="rosterSearchInput">Search strategies by name, ticker, holding, or goal</label>
+                <input
+                  type="search"
+                  id="rosterSearchInput"
+                  class="roster-search-input"
+                  placeholder="Search strategy, holding ticker (SGOV, TQQQ, XLU, TLT), objective, or rule..."
+                  autocomplete="off"
+                />
+                <button type="button" class="roster-search-clear" id="rosterSearchClear" title="Clear search" aria-label="Clear search" hidden>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="roster-select-group">
+                <label class="roster-inline-label" for="rosterFamilySelect">Family</label>
+                <select id="rosterFamilySelect" class="roster-select" aria-label="Filter by strategy family">
+                  <option value="all">All Families</option>
+                </select>
+              </div>
+
+              <div class="roster-select-group">
+                <label class="roster-inline-label" for="rosterSortSelect">Sort</label>
+                <select id="rosterSortSelect" class="roster-select" aria-label="Sort backtest matrix rows">
+                  <option value="default">Catalog Order</option>
+                  <option value="calmar">Calmar (High → Low)</option>
+                  <option value="martin">Martin / UPI (High → Low)</option>
+                  <option value="burke">Burke Ratio (High → Low)</option>
+                  <option value="cagr">CAGR (High → Low)</option>
+                  <option value="cagr_ex_best_year">Ex-Best Yr CAGR (High → Low)</option>
+                  <option value="def_only_cagr">DEF-Only CAGR (High → Low)</option>
+                  <option value="whipsaw_drag">Whipsaw Drag (Least Bleed)</option>
+                  <option value="max_tuw">Max TUW (Fastest Recovery)</option>
+                  <option value="worst_year_ret">Worst Year (Shallowest)</option>
+                  <option value="sharpe">Sharpe (High → Low)</option>
+                  <option value="mdd">Max DD (Shallowest)</option>
+                  <option value="turnover">Turnover (Lowest)</option>
+                  <option value="name">Name (A → Z)</option>
+                </select>
+              </div>
+
+              <div class="control-group matrix-scope-group" role="group" aria-label="Matrix row scope">
+                <button type="button" class="seg-btn active" data-matrix-scope="all" id="matrixScopeAllBtn" title="Show all catalog strategies matching filters so you can check/uncheck rows onto the charts">All Catalog</button>
+                <button type="button" class="seg-btn" data-matrix-scope="selected" id="matrixScopeSelBtn" title="Filter matrix down to only strategies currently checked for the charts">Selected Only</button>
+              </div>
+
+              <button type="button" class="roster-mini-btn active" id="toggleMatrixObjectivesBtn" aria-pressed="true" title="Toggle plain-English strategy objectives &amp; sleeve rules inside the matrix">Objectives: On</button>
+
+              <div class="roster-bench-group" role="group" aria-label="Passive benchmarks">
+                <span class="roster-inline-label">Bench</span>
+                <label class="roster-bench-pill" id="rosterBenchTqqqLabel">
+                  <input type="checkbox" class="roster-bench-chk" data-bench-key="TQQQ" checked />
+                  <span class="roster-chip-dot" style="background:#64748B"></span>
+                  <span>TQQQ</span>
+                </label>
+                <label class="roster-bench-pill" id="rosterBenchQqqLabel">
+                  <input type="checkbox" class="roster-bench-chk" data-bench-key="QQQ" checked />
+                  <span class="roster-chip-dot" style="background:#38BDF8"></span>
+                  <span>QQQ</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Band 2: Faceted Filter Pills & Bulk Actions on Matching Set -->
+            <div class="roster-controls-facets">
+              <div class="roster-facets-left">
+                <div class="roster-facet-group" role="group" aria-label="Filter by defensive sleeve type">
+                  <span class="roster-facet-label">Defense</span>
+                  <button type="button" class="roster-facet-btn active" data-roster-defense="all">All</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="sgov_cash">SGOV Cash-Only</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="global_basket">Global Basket</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="rotating_def">Rotating DEF</button>
+                  <button type="button" class="roster-facet-btn" data-roster-defense="pure_block">Pure Block</button>
+                </div>
+
+                <div class="roster-facet-group" role="group" aria-label="Filter by current holding state">
+                  <span class="roster-facet-label">Holding Now</span>
+                  <button type="button" class="roster-facet-btn active" data-roster-holding="all">All</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="cash">In Cash (SGOV/BIL)</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="risk_on">In Risk-On</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="def_asset">In DEF Asset</button>
+                  <button type="button" class="roster-facet-btn" data-roster-holding="switch_pending">Switch Pending</button>
+                </div>
+
+                <div class="roster-facet-group" role="group" aria-label="Filter by state structure">
+                  <span class="roster-facet-label">Structure</span>
+                  <button type="button" class="roster-facet-btn active" data-roster-structure="all">All</button>
+                  <button type="button" class="roster-facet-btn" data-roster-structure="2state">2-State</button>
+                  <button type="button" class="roster-facet-btn" data-roster-structure="3state">3-State</button>
+                  <button type="button" class="roster-facet-btn" data-roster-structure="ensemble">Ensemble</button>
+                </div>
+              </div>
+
+              <div class="roster-facets-right">
+                <span class="roster-match-count" id="rosterMatchCount">Showing 0 of 0</span>
+                <button type="button" class="roster-mini-btn" id="rosterResetFiltersBtn" hidden>Reset Filters</button>
+                <div class="roster-bulk-group" role="group" aria-label="Bulk selection for filtered strategies">
+                  <button type="button" class="roster-mini-btn" id="rosterSelectShownBtn" title="Plot all currently shown strategies on the charts">Select Shown</button>
+                  <button type="button" class="roster-mini-btn" id="rosterOnlyShownBtn" title="Plot ONLY the currently shown strategies on the charts">Only Shown</button>
+                  <button type="button" class="roster-mini-btn roster-clear-btn" id="rosterHideShownBtn" title="Uncheck all currently shown strategies from the charts">Hide Shown</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Unified Backtest KPI Comparison Matrix & Strategy Selector Table -->
+          <section class="kpi-strip-section matrix-selector-table-section" aria-label="Backtest performance comparison matrix and strategy selector">
+            <div class="kpi-table-wrap">
+              <table class="kpi-matrix" id="kpiMatrixTable">
+                <thead>
+                  <tr>
+                    <th scope="col" class="th-strategy-profile sticky-strat-col">
+                      <div class="th-profile-wrap">
+                        <div class="th-profile-title">
+                          <label class="th-select-all-wrap" title="Check or uncheck all currently shown strategies for the charts">
+                            <input type="checkbox" id="kpiSelectAllChk" aria-label="Toggle all shown strategies on charts" checked />
+                            <span>Plot · Strategy &amp; Objective</span>
+                          </label>
+                          <span class="th-profile-actions">
+                            <button
+                              type="button"
+                              id="strategyProfileHeader"
+                              class="th-explainer-badge"
+                              aria-haspopup="dialog"
+                              aria-expanded="false"
+                              title="View Strategy Architecture, State Transitions &amp; Defensive Sleeve Explainer"
+                            >
+                              <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0-1A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM7.25 7h1.5v4.5h-1.5V7zm.75-2.5a.875.875 0 1 0 0 1.75.875.875 0 0 0 0-1.75z"/>
+                              </svg>
+                              Rules
+                            </button>
+                            <button type="button" class="th-name-sort-btn" data-sort-col="label" title="Sort table rows by Strategy Name">Name <span class="sort-ind">↕</span></button>
+                          </span>
+                        </div>
+                        <span class="th-hint-sub">Check box to plot on charts · Click row to inspect blocks &amp; pin focus</span>
+                      </div>
+                    </th>
+                    <th scope="col" id="holdingStateHeader" class="state-col-header sortable-th" data-sort-col="holding_state" tabindex="0" title="Click to sort by current holding asset and upcoming next-open move">Holding · Next Move <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="total_return" tabindex="0" title="Click to sort by Total Return (%)">Tot Ret <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="final_1k" tabindex="0" title="Click to sort by $1,000 Final Value">$1k Final <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="cagr" tabindex="0" title="Click to sort by CAGR (%)">CAGR <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="max_dd" tabindex="0" title="Click to sort by Max Drawdown">Max DD <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="win_rate" tabindex="0" title="Click to sort by Overall Block Win Rate (%)">Win % <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="avg_gain" tabindex="0" title="Click to sort by Average Winning Block Gain (%)">Avg Gain <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="avg_loss" tabindex="0" title="Click to sort by Average Losing Block Loss (%)">Avg Loss <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="sharpe" tabindex="0" title="Click to sort by Sharpe Ratio">Sharpe <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="calmar" tabindex="0" title="Click to sort by Calmar Ratio">Calmar <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="burke" tabindex="0" title="Burke Ratio: CAGR / sqrt(sum of squared distinct peak-to-peak drawdown episodes). Penalizes both depth and frequency of drawdowns.">Burke <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="martin" tabindex="0" title="Martin Ratio (Ulcer Performance Index): CAGR / Ulcer Index (RMS underwater drawdown %). Penalizes depth and duration of drawdowns.">Martin <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th th-topn-col" data-sort-col="cagr_ex_top_n" tabindex="0" title="Top-N Day Exclusion CAGR: annualized return over the full window after removing the N largest single-day positive returns.">
+                      <span class="th-topn-wrap">
+                        <span>Ex-Top</span>
+                        <select id="kpiTopNSelect" class="kpi-topn-select" aria-label="Select Top-N best days to exclude">
+                          <option value="5">5d</option>
+                          <option value="10" selected>10d</option>
+                          <option value="20">20d</option>
+                        </select>
+                        <span class="sort-ind">↕</span>
+                      </span>
+                    </th>
+                    <th scope="col" class="num sortable-th" data-sort-col="cagr_ex_best_year" tabindex="0" title="Best-Year Exclusion CAGR: annualized CAGR after removing the single highest-returning calendar year in the active window (requires ≥ 2 calendar years).">Ex-Best Yr <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="def_only_cagr" tabindex="0" title="Defensive-Only CAGR: annualized return earned strictly on DEF sessions (per 252 defensive days held), plus excess vs risk-free SGOV over those exact sessions.">DEF CAGR <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="whipsaw_drag" tabindex="0" title="Annualized Whipsaw Drag (%/yr): annualized geometric loss from completed holding blocks lasting ≤10 trading days that exited at a loss, plus % of completed blocks that whipsawed.">Whipsaw <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="max_tuw" tabindex="0" title="Max Time Under Water: longest continuous stretch spent strictly below a prior all-time equity high (in months and trading days).">Max TUW <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="worst_year_ret" tabindex="0" title="Worst Calendar Year return (%) in the active window, paired with the % of rolling 252-day (12-month) periods that finished positive.">Worst Yr · 12M+ <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="switches" tabindex="0" title="Click to sort by Total Regime Switches">Switches <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="pct_tqqq" tabindex="0" title="Click to sort by TQQQ Time Allocation (%)">Alloc (3x/2x/D) <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="cagr_h2" tabindex="0" title="Click to sort by 2nd Half Subperiod CAGR"><span id="subperiodCagrHeader">Pre / Post CAGR</span> <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="boot_p5" tabindex="0" title="Stationary Block Bootstrap 5th percentile / median CAGR and worst 95% tail Max Drawdown">Boot P5/50 (DD) <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="stab_ratio" tabindex="0" title="Parameter Plateau Stability Ratio (Cliff vs Plateau) and Deflated Sharpe Ratio">Stab · DSR <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="crisis_alpha" tabindex="0" title="Anti-Overfitting Suite: Target Shuffling p-value, Noise Injection Ret %, and Crisis Alpha vs TQQQ">Guards (p·Ret·α) <span class="sort-ind">↕</span></th>
+                  </tr>
+                </thead>
+                <tbody id="kpiMatrixBody">
+                  <tr><td colspan="25" class="loading-cell">Loading strategy telemetry...</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="kpi-block-summary" id="kpiBlockSummaryStrip"></div>
+          </section>
+        </div>
+
+        <!-- TAB PANEL 2: Live Regime Telemetry & Charts -->
+        <div
+          id="wbPanelTelemetry"
+          class="wb-tabpanel"
+          role="tabpanel"
+          aria-labelledby="wbTabTelemetry"
+          hidden
+        >
+        <!-- Synchronized Regime State Ribbons + Equity/Drawdown Canvas -->
+        <section class="chart-stage-section" aria-label="Synchronized regime ribbons and equity drawdown chart">
+          <div class="stage-header">
+            <div class="stage-title-wrap">
+              <h2 class="panel-title">Synchronized Regime State Ribbons &amp; Equity / Drawdown Trajectory</h2>
+              <span class="focus-indicator" id="focusStrategyBadge">Focus Switch Markers: Dual-Engine Anti-Overfit [E2: N2+N3]</span>
+            </div>
+            <div class="stage-sub-bar">
+              <div class="era-legend" id="eraLegend">
+                <span class="era-chip era-synth" title="1999–2010: Modeled synthetic 3x daily returns from QQQ with dynamic borrowing costs and institutional swap spreads">
+                  <span class="era-dot synth-dot"></span>Synthetic Model (1999–2010)
+                </span>
+                <span class="era-chip era-actual" title="2010–Present: Traded live market TQQQ data">
+                  <span class="era-dot actual-dot"></span>Actual TQQQ (2010–Present)
+                </span>
+                <span class="nav-hint-chip" title="Timeline navigation: hold Shift + Scroll (or horizontal swipe) to pan left/right, hold Ctrl + Scroll to zoom, drag chart to box-zoom">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:3px"><polygon points="11 19 2 12 11 5 11 19"></polygon><polygon points="22 19 13 12 22 5 22 19"></polygon></svg>Shift+Scroll: Pan · Ctrl+Scroll: Zoom · Drag: Box-Zoom
+                </span>
+              </div>
+              <div class="crosshair-readout" id="crosshairReadout">
+                <span class="ro-date" id="roDate">Hover timeline to inspect daily regime &amp; signals</span>
+                <span class="ro-sig" id="roSignals"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Synchronized Multi-Strategy Regime Ribbons -->
+          <div class="ribbon-stack-wrap">
+            <div class="ribbon-labels" id="ribbonLabels"></div>
+            <div class="ribbon-canvas-box" id="ribbonCanvasBox">
+              <canvas id="ribbonCanvas" aria-label="Multi-strategy regime state timeline ribbons"></canvas>
+            </div>
+          </div>
+
+          <!-- Synchronized Equity & Underwater Drawdown Chart -->
+          <div class="main-chart-wrap">
+            <div class="chart-gutter-labels">
+              <div class="gutter-block gutter-eq">
+                <span class="gutter-title">Portfolio Equity ($1,000 Base)</span>
+                <span class="gutter-sub" id="gutterScaleLabel">Logarithmic Scale · $1,000 Window Origin · Pinned Switch Markers</span>
+              </div>
+              <div class="gutter-block gutter-dd">
+                <span class="gutter-title">Underwater Drawdown (%)</span>
+                <span class="gutter-sub">Peak-to-Trough · -30.40% Baseline Line</span>
+              </div>
+            </div>
+            <div class="chart-canvas-box" id="chartCanvasBox">
+              <canvas id="mainChartCanvas" aria-label="Equity and drawdown comparison chart with state switch markers"></canvas>
+              <div class="switch-callout" id="switchCallout" hidden></div>
+            </div>
+          </div>
+
+          <!-- Live Cursor-Synchronized Strategy Block Table -->
+          <div class="cursor-block-panel" aria-label="Active regime block details at ribbon cursor position">
+            <div class="cursor-block-bar">
+              <h3 class="panel-title">Active Regime Block Telemetry at Ribbon Position</h3>
+              <span class="meta-chip" id="cursorBlockDateChip">Session: Latest · Hover or click ribbon to lock date</span>
+            </div>
+            <div class="cursor-block-table-wrap">
+              <table class="data-table cursor-block-table" id="cursorBlockTable">
+                <thead>
+                  <tr>
+                    <th scope="col">Strategy</th>
+                    <th scope="col" id="activeSleeveHeader" class="th-strategy-profile" tabindex="0" role="button" aria-haspopup="dialog" title="Click any active sleeve pill (or this header) to compare % performance across all sleeves">
+                      <span class="th-profile-title">
+                        <span>Active Sleeve</span>
+                        <span class="th-explainer-badge">% Compare</span>
+                      </span>
+                    </th>
+                    <th scope="col">Why Entered (Trigger Rule &amp; Signal State)</th>
+                    <th scope="col">Entered → Exited</th>
+                    <th scope="col" class="num">Days in Block</th>
+                    <th scope="col" class="num">Block Return</th>
+                    <th scope="col" class="num">Block vs TQQQ</th>
+                  </tr>
+                </thead>
+                <tbody id="cursorBlockTableBody">
+                  <tr><td colspan="7" class="loading-cell">Hover over the regime ribbons to inspect active strategy blocks.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Lower Split Workspace: Side-by-Side Divergence Inspector + State-Switch & Block Ledger -->
+        <section class="lower-split-section" aria-label="Divergence inspector and transition ledger">
+          <!-- Left Panel: Side-by-Side Regime Divergence Inspector -->
+          <div class="split-panel divergence-panel">
+            <div class="panel-bar">
+              <h2 class="panel-title">Regime Divergence Inspector</h2>
+              <div class="div-selectors">
+                <label class="sr-only" for="divStratA">Primary Strategy</label>
+                <select id="divStratA" class="compact-select" aria-label="Primary strategy for divergence comparison"></select>
+                <span class="vs-label">vs</span>
+                <label class="sr-only" for="divStratB">Reference Strategy</label>
+                <select id="divStratB" class="compact-select" aria-label="Reference strategy for divergence comparison"></select>
+              </div>
+            </div>
+            <div class="div-summary-strip" id="divSummaryStrip"></div>
+            <div class="table-scroll-box">
+              <table class="data-table" id="divergenceTable">
+                <thead>
+                  <tr>
+                    <th scope="col">Divergence Window</th>
+                    <th scope="col" class="num">Days</th>
+                    <th scope="col" id="thHoldA">Strat A Held</th>
+                    <th scope="col" id="thHoldB">Strat B Held</th>
+                    <th scope="col" class="num" id="thRetA">Strat A Ret</th>
+                    <th scope="col" class="num" id="thRetB">Strat B Ret</th>
+                    <th scope="col" class="num">Return Delta</th>
+                  </tr>
+                </thead>
+                <tbody id="divergenceTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Right Panel: State-Switch & Regime Block P&L Ledger -->
+          <div class="split-panel ledger-panel">
+            <div class="panel-bar">
+              <h2 class="panel-title">State-Switch &amp; Regime Block Ledger</h2>
+              <div class="ledger-filters">
+                <label class="sr-only" for="ledgerStratSelect">Ledger Strategy</label>
+                <select id="ledgerStratSelect" class="compact-select" aria-label="Select strategy for state switch ledger"></select>
+                <label class="sr-only" for="ledgerRegimeFilter">Filter by Regime</label>
+                <select id="ledgerRegimeFilter" class="compact-select" aria-label="Filter blocks by regime or transition">
+                  <option value="ALL">All Regime Blocks</option>
+                  <option value="TQQQ">TQQQ (3x Risk-On) Spells</option>
+                  <option value="SPLIT">SPLIT (50/50 Hybrid) Spells</option>
+                  <option value="DEF">DEF (All Defensive Spells)</option>
+                  <option value="TLT">DEF · TLT (Treasuries)</option>
+                  <option value="GLD">DEF · GLD (Gold)</option>
+                  <option value="XLU">DEF · XLU (Utilities)</option>
+                  <option value="XLE">DEF · XLE (Energy)</option>
+                  <option value="BIL">DEF · BIL (Cash T-Bills)</option>
+                  <option value="QLD">QLD (2x Buffer) Spells</option>
+                  <option value="DONCH">Donchian Low Triggered</option>
+                </select>
+                <label class="sr-only" for="ledgerSearchInput">Search triggers or tickers</label>
+                <input type="search" id="ledgerSearchInput" class="compact-input" placeholder="Filter ticker / trigger..." aria-label="Search ledger by ticker or trigger reason" />
+              </div>
+            </div>
+            <div class="ledger-summary-strip" id="ledgerSummaryStrip"></div>
+            <div class="table-scroll-box">
+              <table class="data-table" id="ledgerTable">
+                <thead>
+                  <tr>
+                    <th scope="col" class="num">#</th>
+                    <th scope="col">Exec Window</th>
+                    <th scope="col" class="num">Days</th>
+                    <th scope="col">Regime &amp; Sleeve</th>
+                    <th scope="col" class="num">Block Return</th>
+                    <th scope="col" class="num">TQQQ Return</th>
+                    <th scope="col" class="num">Alpha vs TQQQ</th>
+                    <th scope="col">Switch Trigger &amp; Signal Telemetry</th>
+                  </tr>
+                </thead>
+                <tbody id="ledgerTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Strategy Architecture, Transitions & Defensive Sleeve Explainer Modal -->
+  <div id="explainerModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="explainerModalTitle" aria-describedby="explainerModalDesc">
+    <div class="modal-card" id="explainerModalCard">
+      <header class="modal-header">
+        <div class="modal-header-text">
+          <div class="modal-header-tags">
+            <span class="meta-chip">Regime Strategy Documentation</span>
+            <span class="meta-chip">Next-Open Execution</span>
+            <span class="meta-chip">Numba JIT Engine</span>
+          </div>
+          <h2 id="explainerModalTitle" class="modal-title">Strategy Architecture, State Transitions &amp; Defensive Sleeve Criteria</h2>
+          <p id="explainerModalDesc" class="modal-subtitle">Mathematical rules, transition thresholds, and quantitative asset selection logic across all strategy profiles.</p>
+        </div>
+        <button type="button" class="modal-close-btn" id="closeExplainerBtn" aria-label="Close explainer dialog">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M1 1L13 13M1 13L13 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+
+      <!-- Modal Navigation Tabs -->
+      <nav class="modal-tabs" aria-label="Explainer topic tabs">
+        <button type="button" class="modal-tab-btn active" data-tab="tab-strats">Strategy Profiles</button>
+        <button type="button" class="modal-tab-btn" data-tab="tab-transitions">State Transitions &amp; Gate Rules</button>
+        <button type="button" class="modal-tab-btn" data-tab="tab-defensive">Defensive Sleeve Selection</button>
+        <button type="button" class="modal-tab-btn" data-tab="tab-overfitting">Anti-Overfitting &amp; New Signals</button>
+      </nav>
+
+      <!-- Modal Body (Scrollable Tab Content Panels) -->
+      <div class="modal-body">
+        <!-- TAB 1: STRATEGY PROFILES -->
+        <div class="modal-tab-panel active" id="tab-strats" role="tabpanel">
+          <div class="explainer-section">
+            <div class="explainer-banner">
+              <div class="banner-title">Architectural Philosophy: Pure Block (2-State) vs Stepped Buffer (3-State)</div>
+              <p class="banner-body">
+                The workbench contrasts two primary regime-switching architectures designed to harness the extreme compounding of 3x leveraged equity (<strong>TQQQ</strong>) while structurally eliminating unhedged catastrophic drawdowns (e.g., the -81.66% crash in 2022).
+                All models evaluate closing market telemetry daily at 16:00 EST and execute portfolio reallocations at the next market Open (09:30 EST) without lookahead bias.
+              </p>
+            </div>
+
+            <!-- Like-for-Like Strategy Comparison Table -->
+            <div class="like-for-like-wrap">
+              <table class="like-for-like-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="strat-name-col">Strategy Profile</th>
+                    <th scope="col">Architecture &amp; States</th>
+                    <th scope="col">De-Risk Exit Trigger (to Risk-Off)</th>
+                    <th scope="col">Re-Entry Trigger (to Risk-On)</th>
+                    <th scope="col">Defensive Sleeve &amp; Cadence</th>
+                    <th scope="col" title="Minimum holding periods to eliminate whipsaws and maximum timeout for Donchian recovery decay">Holding Safeguards &amp; Timeouts</th>
+                    <th scope="col" class="num">Max DD</th>
+                    <th scope="col" class="num">CAGR ($10k Final)</th>
+                    <th scope="col" class="num">Calmar / Sharpe</th>
+                    <th scope="col" class="num">Switches / Yr</th>
+                    <th scope="col">Target Investor Profile</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <!-- Row G3: Global Combined Basket (50% G1 + 50% G2) -->
+                  <tr data-lfl-strat="basket_global_ensemble">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#F59E0B"></span>
+                          <strong>G3 Global Combined Basket</strong>
+                        </div>
+                        <span class="family-tag">Global Multi-Asset Basket</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Multi-Asset State Baskets (G1+G2)</strong><br>
+                      <code>Aggr Basket &harr; Bal Basket &harr; Def Basket</code><br>
+                      <span class="cell-sub">14 Global &amp; Cross-Asset ETFs</span>
+                    </td>
+                    <td>
+                      <strong>50% G1 + 50% G2 Gates:</strong><br>
+                      <code>VR60 &gt; 1.55</code> | <code>RVol &gt; 28–33%</code> | <code>SPY &lt; -2.5%</code> | <code>Interm 50d Break</code>
+                    </td>
+                    <td>
+                      <strong>Growth Basket Re-Entry:</strong><br>
+                      Allocates across <code>TQQQ + UPRO + Global Leader (EFA/EEM/EWJ/GLD)</code> on Vol Reset or 50d Reclaim.
+                    </td>
+                    <td>
+                      <strong>Top-3 Inv-Vol Def Basket (60d/20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">IEF</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLP</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Basket Rebalance:</strong> <code>5d</code>
+                    </td>
+                    <td>
+                      Min Hold Risk: <code>1d</code> · DEF: <code>3d</code><br>
+                      <span class="cell-sub">20% BIL cash cushion when only 1 DEF ETF qualifies</span>
+                    </td>
+                    <td class="num pos-val"><strong>-33.36%</strong><br><span class="cell-sub">Boot95: -63.3% (#1)</span></td>
+                    <td class="num pos-val"><strong>33.25%</strong><br><span class="cell-sub">2010–26: 42.80%</span></td>
+                    <td class="num pos-val"><strong>1.00</strong> / 1.04<br><span class="cell-sub">Lowest Tail Risk</span></td>
+                    <td class="num"><strong>5.6/yr</strong><br><span class="cell-sub">Smooth Basket</span></td>
+                    <td><strong>Global Multi-Basket All-Weather:</strong> Holds diversified baskets in every regime state across US 3x/2x, EAFE, EM, Japan, Treasuries, Gold, Staples &amp; Energy.</td>
+                  </tr>
+
+                  <!-- Row G2: Global All-Weather 3-State Basket -->
+                  <tr data-lfl-strat="basket_global_3state">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#38BDF8"></span>
+                          <strong>G2 Global 3-State Basket</strong>
+                        </div>
+                        <span class="family-tag">Global Multi-Asset Basket</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>3-State Multi-Asset Baskets</strong><br>
+                      <code>Aggr-3 &harr; Balanced-4 &harr; Def-3</code><br>
+                      <span class="cell-sub">4-Asset All-Weather Caution Gear</span>
+                    </td>
+                    <td>
+                      <strong>Caution Gear:</strong> <code>45% QLD + 25% SSO + 15% Global + 15% IEF/TLT/XLP</code><br>
+                      <strong>Full Exit:</strong> <code>RVol &gt; 28%</code> | <code>VR60 &gt; 1.55</code> | <code>50d Break</code>
+                    </td>
+                    <td>
+                      <strong>Vol Reset / 50d Reclaim:</strong><br>
+                      Steps into 4-asset Caution Basket or promotes to <code>TQQQ + UPRO + Global Leader</code>.
+                    </td>
+                    <td>
+                      <strong>Top-3 Inv-Vol Def Basket (60d/20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">IEF</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLP</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Basket Rebalance:</strong> <code>5d</code>
+                    </td>
+                    <td>
+                      Min Hold Risk: <code>1d</code> · DEF: <code>3d</code><br>
+                      <span class="cell-sub">Inverse-volatility defensive basket</span>
+                    </td>
+                    <td class="num pos-val"><strong>-32.92%</strong><br><span class="cell-sub">#1 Lowest 26yr DD</span></td>
+                    <td class="num"><strong>30.46%</strong><br><span class="cell-sub">2010–26: 41.09%</span></td>
+                    <td class="num pos-val"><strong>0.93</strong> / 0.99<br><span class="cell-sub">Actual DD: -32.1%</span></td>
+                    <td class="num"><strong>6.1/yr</strong><br><span class="cell-sub">3-Tier Basket</span></td>
+                    <td><strong>Maximum Drawdown Control:</strong> Achieves the lowest 26-year maximum drawdown (-32.92% full, -32.08% actual era) via 4-asset balanced caution &amp; 3-asset defense.</td>
+                  </tr>
+
+                  <!-- Row G1: Global Basket 2-State -->
+                  <tr data-lfl-strat="basket_global_2state">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#10B981"></span>
+                          <strong>G1 Global 2-State Basket</strong>
+                        </div>
+                        <span class="family-tag">Global Multi-Asset Basket</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>2-State Multi-Asset Baskets</strong><br>
+                      <code>Risk-3 Basket &harr; Def-3 Basket</code><br>
+                      <span class="cell-sub">US 3x Dual-Index + Global Satellite</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:<br>
+                      <code>RVol &gt; 33%</code> | <code>VR252 &gt; 1.40</code> | <code>VR60 &gt; 1.55</code> | <code>SPY &lt; -2.5%</code> | <code>50d Donch</code>
+                    </td>
+                    <td>
+                      <strong>Strict Vol Reset:</strong> <code>RVol &lt; 22%</code> &amp; <code>VR &lt; 1.30</code><br>
+                      Enters <code>TQQQ + UPRO + Top Global (EFA/EEM/EWJ/GLD)</code>.
+                    </td>
+                    <td>
+                      <strong>Top-3 Inv-Vol Def Basket (60d/20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">IEF</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLP</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Basket Rebalance:</strong> <code>5d</code>
+                    </td>
+                    <td>
+                      Min Hold Risk: <code>1d</code> · DEF: <code>3d</code><br>
+                      <span class="cell-sub">Eliminates single-ETF defensive whipsaws</span>
+                    </td>
+                    <td class="num"><strong>-44.38%</strong><br><span class="cell-sub">Beats Single-ETF</span></td>
+                    <td class="num pos-val"><strong>35.54%</strong><br><span class="cell-sub">2010–26: 43.98%</span></td>
+                    <td class="num"><strong>0.80</strong> / 1.05<br><span class="cell-sub">2000–10: +22.3%/yr</span></td>
+                    <td class="num"><strong>5.2/yr</strong><br><span class="cell-sub">Binary Basket</span></td>
+                    <td><strong>High-Growth Global Basket:</strong> Captures US Tech (`TQQQ`), Broad S&amp;P 500 (`UPRO`), and International/EM breakouts (`EFA`, `EEM`, `EWJ`, `GLD`).</td>
+                  </tr>
+
+                  <!-- Row 0A: Dual-Engine Anti-Overfit E2 (50% N2 + 50% N3) -->
+                  <tr data-lfl-strat="dual_engine_e2">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#34D399"></span>
+                          <strong>Dual-Engine E2 (N2+N3)</strong>
+                        </div>
+                        <span class="family-tag">Dual-Engine Ensemble</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>50/50 Orthogonal Blend</strong><br>
+                      <code>50% N2 (VR60) + 50% N3 (QLD)</code><br>
+                      <span class="cell-sub">Zero bull-buffer · Natural SPLIT hedge</span>
+                    </td>
+                    <td>
+                      <strong>Engine N2:</strong> <code>RVol &gt; 33%</code> | <code>VR252 &gt; 1.40</code> | <code>VR60 &gt; 1.55</code> | <code>SPY &lt; -2.5%</code><br>
+                      <strong>Engine N3:</strong> Stepped <code>TQQQ &rarr; QLD &rarr; DEF</code> + <code>50d Break</code> + <code>LowVol Donch</code>
+                    </td>
+                    <td>
+                      <strong>Independent Re-Entries:</strong> Creates <code>50/50 SPLIT</code> transition cushion when engines disagree, scaling smoothly back to 100% risk-on.
+                    </td>
+                    <td>
+                      <strong>Top Mom (60d / 20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Cadence:</strong> <code>rerank = 5d</code>
+                    </td>
+                    <td>
+                      Min Hold Risk-On: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      <code>PBO = 0.171</code> (70 CPCV)<br>
+                      <span class="cell-sub">Zero threshold peeking</span>
+                    </td>
+                    <td class="num pos-val" data-lfl-col="mdd"><strong>-35.55%</strong><br><span class="cell-sub">Full 26.6y: -37.17%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>54.01%</strong><br><span class="cell-sub">Full: 40.57% (8,513x)</span></td>
+                    <td class="num pos-val" data-lfl-col="calmar"><strong>1.52</strong> / 1.28<br><span class="cell-sub">Full Calmar 1.09</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>196</strong><br><span class="cell-sub">(11.7/yr · Full 11.1/yr)</span></td>
+                    <td><strong>Zero-Peeking Institutional Top Pick:</strong> Cuts 26.6y MaxDD to -37.17% without memorizing bull-buffer heuristics; P50 Markov 23.75%.</td>
+                  </tr>
+
+                  <!-- Row 0B: Dual-Engine Tail-Guard E4 (50% B2 + 50% N3) -->
+                  <tr data-lfl-strat="dual_engine_e4">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#FBBF24"></span>
+                          <strong>Dual-Engine E4 (B2+N3)</strong>
+                        </div>
+                        <span class="family-tag">Dual-Engine Ensemble</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Pure-Block + Synth Blend</strong><br>
+                      <code>50% Max-Ret + 50% N3 (QLD)</code><br>
+                      <span class="cell-sub">Fast-exit block + structural 2x</span>
+                    </td>
+                    <td>
+                      <strong>Engine B2:</strong> Fast <code>RVol &gt; 25%</code> | <code>VR &gt; 1.45</code> | <code>SPY &lt; -3%</code><br>
+                      <strong>Engine N3:</strong> <code>VR60 &gt; 1.55</code> | <code>50d Break</code> | <code>QLD Gear</code>
+                    </td>
+                    <td>
+                      <strong>Dual-Tempo Re-Entry:</strong> B2 captures V-Bounces early; N3 steps conservatively through 2x QLD before 3x upgrade.
+                    </td>
+                    <td>
+                      <strong>B2:</strong> 63d/21d Frozen Block<br>
+                      <strong>N3:</strong> 60d/20d Weekly 5d<br>
+                      <span class="cell-sub">Natural dual-sleeve diversification</span>
+                    </td>
+                    <td>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Markov P50: <code>25.23%</code><br>
+                      Markov P5: <code>11.62%</code><br>
+                      <span class="cell-sub">Lowest Markov tail DD (-60.18%)</span>
+                    </td>
+                    <td class="num pos-val" data-lfl-col="mdd"><strong>-34.64%</strong><br><span class="cell-sub">Full 26.6y: -37.17%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>53.91%</strong><br><span class="cell-sub">Full: 37.88% (5,093x)</span></td>
+                    <td class="num pos-val" data-lfl-col="calmar"><strong>1.56</strong> / 1.29<br><span class="cell-sub">Full Calmar 1.02</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>216</strong><br><span class="cell-sub">(12.9/yr · Full 12.3/yr)</span></td>
+                    <td><strong>Highest Markov-Resilience Ensemble:</strong> Top median return &amp; shallowest median drawdown across synthetic volatility paths.</td>
+                  </tr>
+
+                  <!-- Row 0C: OOS-Pure VR60 Weekly (N2) -->
+                  <tr data-lfl-strat="2state_oos_pure_vr60">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#60A5FA"></span>
+                          <strong>OOS-Pure VR60 (N2)</strong>
+                        </div>
+                        <span class="family-tag">Anti-Overfit Zero-Buf</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Single-Engine 2-State</strong><br>
+                      <code>100% TQQQ &harr; Weekly DEF</code><br>
+                      <span class="cell-sub">Zero bull-buffer · Fast VR-60</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol &gt; 33%</code> | <code>VR252 &gt; 1.40</code></li>
+                        <li><strong>Fast VR60 Surge:</strong> <code>&gt; 1.55</code> (<code>RVol &gt; 20.5%</code>, <code>QQQ50 &lt; +1.5%</code>)</li>
+                        <li><code>SPY &lt; -2.5%</code> | <code>Donchian 50d</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Strict AND Reset:</strong> <code>RVol &lt; 22%</code> &amp; <code>VR &lt; 1.30</code> &amp; <code>SPY &gt; -2.5%</code><br>
+                      <em>Discovered strictly on 2000–2012 half-sample</em>
+                    </td>
+                    <td>
+                      <strong>Top Mom (60d / 20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Cadence:</strong> <code>rerank = 5d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Plateau Stability: <code>0.981</code><br>
+                      <span class="cell-sub">Zero bull-buffer free parameters</span>
+                    </td>
+                    <td class="num" data-lfl-col="mdd"><strong>-47.98%</strong><br><span class="cell-sub">Full 26.6y: -47.98%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>56.07%</strong><br><span class="cell-sub">Full: 43.22% (13,999x)</span></td>
+                    <td class="num pos-val" data-lfl-col="calmar"><strong>1.17</strong> / 1.28<br><span class="cell-sub">Full Sharpe 1.09</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>104</strong><br><span class="cell-sub">(6.2/yr · Full 5.3/yr)</span></td>
+                    <td><strong>Zero-Peeking Single-Engine Champion:</strong> Matches Bull-Buf CAGR without using bull-buffer heuristics; +7.24% Unseen Crash median return.</td>
+                  </tr>
+
+                  <!-- Row 0D: Synth-1st Structural QLD (N3) -->
+                  <tr data-lfl-strat="3state_synth_qld">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#22D3EE"></span>
+                          <strong>Synth-1st QLD (N3)</strong>
+                        </div>
+                        <span class="family-tag">Anti-Overfit Zero-Buf</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Structural 3-Gear</strong><br>
+                      <code>TQQQ &harr; 2x QLD &harr; Weekly DEF</code><br>
+                      <span class="cell-sub">Zero bull-buffer · Synth-validated</span>
+                    </td>
+                    <td>
+                      Triggered on <code>RVol &gt; 28%</code> | <code>VR &gt; 1.35</code> | <code>VR60 &gt; 1.55</code> | <strong>50d Interm Break</strong> (<code>QQQ50 &lt; -2.2%</code> &amp; <code>VR60 &gt; 1.25</code>) | <code>LowVol Donch</code>
+                    </td>
+                    <td>
+                      <strong>Cautious Re-Entry to 2x QLD:</strong> when vol resets.<br>
+                      <strong>3x Promotion:</strong> <code>RVol &lt; 22%</code> &amp; <code>QQQ50 &gt; +1.0%</code> &amp; <code>QQQ200 &gt; 0%</code>.
+                    </td>
+                    <td>
+                      <strong>Top Mom (60d / 20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Cadence:</strong> <code>rerank = 5d</code>
+                    </td>
+                    <td>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Plateau Stability: <code>0.977</code><br>
+                      Worst 14 Crises: <code>-35.82%</code><br>
+                      <span class="cell-sub">Ranked #1 across 25 unseen crash paths</span>
+                    </td>
+                    <td class="num pos-val" data-lfl-col="mdd"><strong>-36.77%</strong><br><span class="cell-sub">Full 26.6y: -42.75%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>51.24%</strong><br><span class="cell-sub">Full: 37.19% (4,459x)</span></td>
+                    <td class="num pos-val" data-lfl-col="calmar"><strong>1.39</strong> / 1.25<br><span class="cell-sub">Unseen 74.3% Pos</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>151</strong><br><span class="cell-sub">(9.0/yr · Full 8.6/yr)</span></td>
+                    <td><strong>Unseen Crash Protector:</strong> Engineered against 25 synthetic crash structures; caps worst of 14 historical crises at -35.82%.</td>
+                  </tr>
+
+                  <!-- Row 1: 2-State Low-DD Pure Block -->
+                  <tr data-lfl-strat="2state_low_dd">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#10B981"></span>
+                          <strong>Low-DD Pure Block [B1]</strong>
+                        </div>
+                        <span class="family-tag">Pure Block</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Binary Pure Block</strong><br>
+                      <code>100% TQQQ &harr; 100% DEF</code><br>
+                      <span class="cell-sub">No intermediate buffer</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; 24.0%</code></li>
+                        <li><code>VR &gt; 1.35</code></li>
+                        <li><code>SPY vs 200d &lt; -2.5%</code></li>
+                        <li><code>QQQ 50d Donchian Low</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 22.0%</code> &amp; <code>VR &lt; 1.30</code> &amp; <code>SPY &gt; -2.5%</code><br>
+                      <em>OR</em> <strong>Fast V-Bounce:</strong> <code>&ge; +4.0%</code> off 5d low (with <code>RVol &lt; 25.3%</code>, <code>VR &lt; 1.50</code>)
+                    </td>
+                    <td>
+                      <strong>Top Mom (63d / 21d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Frozen at Entry:</strong> <code>rerank = 0d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>2d</code><br>
+                      Min Hold DEF: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Prevents churn &amp; lockouts</span>
+                    </td>
+                    <td class="num pos-val" data-lfl-col="mdd"><strong>-43.51%</strong><br><span class="cell-sub">Full 26.6y: -48.82%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>55.32%</strong><br><span class="cell-sub">Full: 36.30% (3,755x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.27</strong> / 1.27<br><span class="cell-sub">Full Sharpe 0.97</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>134</strong><br><span class="cell-sub">(8.0/yr · Full 7.3/yr)</span></td>
+                    <td><strong>Capital Defense Priority:</strong> Tightest risk gates among pure block profiles; lowest drawdown across both Actual (2010+) and Full (2000+) eras.</td>
+                  </tr>
+
+                  <!-- Row 2: 2-State Max-Return Pure Block -->
+                  <tr data-lfl-strat="2state_max_ret">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#38BDF8"></span>
+                          <strong>Max-Return Pure Block [B2]</strong>
+                        </div>
+                        <span class="family-tag">Pure Block</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Binary Pure Block</strong><br>
+                      <code>100% TQQQ &harr; 100% DEF</code><br>
+                      <span class="cell-sub">No intermediate buffer</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; 25.0%</code></li>
+                        <li><code>VR &gt; 1.45</code></li>
+                        <li><code>SPY vs 200d &lt; -3.0%</code></li>
+                        <li><code>QQQ 50d Donchian Low</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 22.0%</code> &amp; <code>VR &lt; 1.30</code> &amp; <code>SPY &gt; -3.0%</code><br>
+                      <em>OR</em> <strong>Fast V-Bounce:</strong> <code>&ge; +4.0%</code> off 5d low (with <code>RVol &lt; 25.3%</code>, <code>VR &lt; 1.50</code>)
+                    </td>
+                    <td>
+                      <strong>Top Mom (63d / 21d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Frozen at Entry:</strong> <code>rerank = 0d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>2d</code><br>
+                      Min Hold DEF: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Prevents churn &amp; lockouts</span>
+                    </td>
+                    <td class="num" data-lfl-col="mdd"><strong>-45.34%</strong><br><span class="cell-sub">Full 26.6y: -48.82%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>55.21%</strong><br><span class="cell-sub">Full: 37.11% (4,390x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.22</strong> / 1.26<br><span class="cell-sub">Full Sharpe 0.98</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>116</strong><br><span class="cell-sub">(6.9/yr · Full 6.2/yr)</span></td>
+                    <td><strong>Terminal Compounding:</strong> Highest 26.6-year terminal multiple (4,390x); widens volatility gates slightly to ride through minor bull dips.</td>
+                  </tr>
+
+                  <!-- Row 3: 2-State Weekly DEF Rotation -->
+                  <tr data-lfl-strat="2state_weekly_rot">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#F59E0B"></span>
+                          <strong>Weekly DEF Rotation</strong>
+                        </div>
+                        <span class="family-tag">Active Rotation</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Active Tactical Sleeve</strong><br>
+                      <code>100% TQQQ &harr; Dynamic DEF</code><br>
+                      <span class="cell-sub">Cross-asset momentum</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; 36.0%</code></li>
+                        <li><code>VR &gt; 1.45</code></li>
+                        <li><code>SPY vs 200d &lt; -3.5%</code></li>
+                        <li><code>QQQ 50d Donchian Low</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 24.0%</code> &amp; <code>VR &lt; 1.25</code> &amp; <code>SPY &gt; -1.0%</code><br>
+                      <em>OR</em> <strong>Donchian Recovery:</strong> <code>&ge; +3.0%</code> off 5d low (with <code>RVol &lt; 27.6%</code>, <code>VR &lt; 1.44</code>)
+                    </td>
+                    <td>
+                      <strong>Top Mom (60d / 20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Rotation:</strong> <code>rerank = 5d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>4d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Strict per-asset 4d min hold</span>
+                    </td>
+                    <td class="num" data-lfl-col="mdd"><strong>-50.11%</strong><br><span class="cell-sub">Full 26.6y: -50.11%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>50.74%</strong><br><span class="cell-sub">Full: 36.44% (3,857x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.01</strong> / 1.18<br><span class="cell-sub">Full Sharpe 0.97</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>85</strong><br><span class="cell-sub">(5.1/yr · Full 4.3/yr)</span></td>
+                    <td><strong>Active Tactical Alpha:</strong> Exploits rotating sector leadership inside defense (Gold, Oil, Treasuries, Cash) while enforcing a strict 4-day minimum hold per defensive asset.</td>
+                  </tr>
+
+                  <!-- Row 3b: 2-State Bull-Buffered Weekly Rotation (#1 Discovered Strict-Rule Strategy) -->
+                  <tr data-lfl-strat="2state_bull_buf_weekly">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#14B8A6"></span>
+                          <strong>Bull-Buffered Weekly</strong>
+                        </div>
+                        <span class="family-tag">Active Rotation</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Bull-Buffered Tactical</strong><br>
+                      <code>100% TQQQ &harr; Dynamic DEF</code><br>
+                      <span class="cell-sub">+6% RVol buffer in Strong Bull</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; 33.0%</code> (<code>39.0%</code> if <code>SPY200 &gt; +4%</code>)</li>
+                        <li><code>VR &gt; 1.40</code></li>
+                        <li><code>SPY vs 200d &lt; -2.5%</code></li>
+                        <li><code>QQQ 50d Donchian Low</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 22.0%</code> &amp; <code>VR &lt; 1.30</code> &amp; <code>SPY &gt; -2.5%</code><br>
+                      <em>OR</em> <strong>Donchian Recovery:</strong> <code>&ge; +3.0%</code> off 5d low (with <code>RVol &lt; 25.3%</code>, <code>VR &lt; 1.50</code>)
+                    </td>
+                    <td>
+                      <strong>Top Mom (60d / 20d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Weekly Rotation:</strong> <code>rerank = 5d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Strict per-asset 3d min hold</span>
+                    </td>
+                    <td class="num pos-val" data-lfl-col="mdd"><strong>-45.60%</strong><br><span class="cell-sub">Full 26.6y: -45.60%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>56.77%</strong><br><span class="cell-sub">Full: 43.78% (15,511x)</span></td>
+                    <td class="num pos-val" data-lfl-col="calmar"><strong>1.24</strong> / 1.29<br><span class="cell-sub">Full Sharpe 1.10</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>101</strong><br><span class="cell-sub">(6.0/yr · Full 5.3/yr)</span></td>
+                    <td><strong>#1 Strict-Rule Discovery:</strong> Grants +6% RVol headroom when SPY is &gt; +4% above its 200d SMA while enforcing strict 3d per-asset DEF hold and weekly DEF rotation; highest CAGR (43.78%) and lowest Full MaxDD (-45.60%).</td>
+                  </tr>
+
+                  <!-- Row 4: 2-State + RSI-14 Recovery Filter -->
+                  <tr data-lfl-strat="2state_rsi_filtered">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#EC4899"></span>
+                          <strong>RSI-14 Recovery Filter</strong>
+                        </div>
+                        <span class="family-tag">Signal Permutations</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Momentum Exhaustion Gate</strong><br>
+                      <code>100% TQQQ &harr; Monthly DEF</code><br>
+                      <span class="cell-sub">RSI-14 capitulation confirmation</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; 32.0%</code></li>
+                        <li><code>VR &gt; 1.40</code></li>
+                        <li><code>SPY vs 200d &lt; -3.0%</code></li>
+                        <li><code>QQQ 50d Donchian Low</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 28.0%</code> &amp; <code>VR &lt; 1.25</code><br>
+                      <strong>AND RSI Filter:</strong> <code>QQQ RSI-14 &ge; 36.0</code> (Prevents knife catching)
+                    </td>
+                    <td>
+                      <strong>Top Mom (63d / 21d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Monthly Cadence:</strong> <code>rerank = 21d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Strict per-asset 3d min hold</span>
+                    </td>
+                    <td class="num" data-lfl-col="mdd"><strong>-47.00%</strong><br><span class="cell-sub">Full 26.6y: -70.56%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>48.85%</strong><br><span class="cell-sub">Full: 33.58% (2,194x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.04</strong> / 1.15<br><span class="cell-sub">Noise Ret 92.7%</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>123</strong><br><span class="cell-sub">(7.3/yr · Full 6.6/yr)</span></td>
+                    <td><strong>Capitulation Protection:</strong> Confirms momentum bottoming before allocating into 3x leverage, eliminating false bounce entries.</td>
+                  </tr>
+
+                  <!-- Row 5: 2-State + Flight-to-Safety Macro -->
+                  <tr data-lfl-strat="2state_macro_flight">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#06B6D4"></span>
+                          <strong>Flight-to-Safety Macro</strong>
+                        </div>
+                        <span class="family-tag">Signal Permutations</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Macro Liquidity Gate</strong><br>
+                      <code>100% TQQQ &harr; Monthly DEF</code><br>
+                      <span class="cell-sub">TLT/SPY velocity trigger</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; 34.0%</code> | <code>VR &gt; 1.45</code></li>
+                        <li><code>SPY vs 200d &lt; -3.0%</code> | <code>Donchian Low</code></li>
+                        <li><strong>Flight-to-Safety:</strong> <code>TLT/SPY 10d &gt; +4.5%</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 30.0%</code> &amp; <code>VR &lt; 1.25</code> &amp; <code>SPY &gt; -2.0%</code><br>
+                      <em>OR</em> <strong>Fast V-Bounce:</strong> <code>&ge; +4.0%</code> off 5d low
+                    </td>
+                    <td>
+                      <strong>Top Mom (63d / 21d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Monthly Cadence:</strong> <code>rerank = 21d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Strict per-asset 3d min hold</span>
+                    </td>
+                    <td class="num" data-lfl-col="mdd"><strong>-44.42%</strong><br><span class="cell-sub">Full 26.6y: -64.68%</span></td>
+                    <td class="num pos-val" data-lfl-col="cagr"><strong>46.07%</strong><br><span class="cell-sub">Full: 32.58% (1,797x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.04</strong> / 1.14<br><span class="cell-sub">Noise Ret 89.9%</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>236</strong><br><span class="cell-sub">(14.1/yr · Full 12.9/yr)</span></td>
+                    <td><strong>Macro Liquidity Defense:</strong> Directly detects capital fleeing equities into Treasuries for early structural warning.</td>
+                  </tr>
+
+                  <!-- Row 6: 2-State Multi-Signal All-Weather -->
+                  <tr data-lfl-strat="2state_all_weather_multi">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#8B5CF6"></span>
+                          <strong>Multi-Signal All-Weather</strong>
+                        </div>
+                        <span class="family-tag">Signal Permutations</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Multi-Signal Defensive Core</strong><br>
+                      <code>100% TQQQ &harr; Monthly DEF</code><br>
+                      <span class="cell-sub">RSI + Dual Trend + Macro</span>
+                    </td>
+                    <td>
+                      Triggered if <strong>ANY</strong> met:
+                      <ul class="rule-bullets">
+                        <li><code>RVol &gt; 33%</code> | <code>VR &gt; 1.45</code> | <code>SPY200 &lt; -3%</code></li>
+                        <li><strong>SPY vs 50d Floor:</strong> <code>&lt; -2.0%</code></li>
+                        <li><strong>Flight-to-Safety:</strong> <code>TLT/SPY 10d &gt; +4.5%</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Vol Reset:</strong> <code>RVol &lt; 30%</code> &amp; <code>VR &lt; 1.25</code><br>
+                      <strong>AND RSI-14:</strong> <code>&ge; 36.0</code>
+                    </td>
+                    <td>
+                      <strong>Top Mom (63d / 21d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Monthly Cadence:</strong> <code>rerank = 21d</code>
+                    </td>
+                    <td>
+                      Min Hold TQQQ: <code>1d</code><br>
+                      Min Hold DEF Asset: <code>3d</code><br>
+                      Donchian Timeout: <code>25d</code><br>
+                      <span class="cell-sub">Strict per-asset 3d min hold</span>
+                    </td>
+                    <td class="num pos-val" data-lfl-col="mdd"><strong>-61.46%</strong><br><span class="cell-sub">Full 26.6y: -63.01%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>33.02%</strong><br><span class="cell-sub">Full: 21.91% (194x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>0.54</strong> / 0.91<br><span class="cell-sub">Noise Ret 98.7%</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>264</strong><br><span class="cell-sub">(15.8/yr · Full 15.1/yr)</span></td>
+                    <td><strong>Institutional Risk-Off:</strong> Prioritizes capital defense by stacking all momentum and cross-asset signals simultaneously.</td>
+                  </tr>
+
+                  <!-- Row 7: 3-State Original (1-Step Baseline) -->
+                  <tr data-lfl-strat="3state_orig">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#A78BFA"></span>
+                          <strong>Stepped QLD Buffer (1-Step)</strong>
+                        </div>
+                        <span class="family-tag">Stepped QLD Buffer</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Sequential Stepped Buffer</strong><br>
+                      <code>TQQQ &harr; QLD &harr; DEF</code><br>
+                      <span class="cell-sub">2x leverage buffer</span>
+                    </td>
+                    <td>
+                      <strong>TQQQ &rarr; QLD:</strong> <code>RVol &gt; 18%</code> | <code>VR &gt; 1.25</code> | <code>SPY &lt; -3%</code><br>
+                      <strong>QLD &rarr; DEF:</strong> <code>RVol &gt; 36%</code> | <code>VR &gt; 1.40</code> | <code>Credit &lt; -4%</code> | <code>Donchian 40d</code>
+                    </td>
+                    <td>
+                      <strong>DEF &rarr; QLD:</strong> <code>RVol &lt; 25%</code> &amp; <code>VR &lt; 1.10</code> &amp; <code>SPY &gt; -1.5%</code><br>
+                      <strong>QLD &rarr; TQQQ:</strong> <code>RVol &lt; 14%</code> &amp; <code>VR &lt; 0.90</code> &amp; <code>SPY &gt; +3%</code>
+                    </td>
+                    <td>
+                      <strong>Top Mom (90d / 30d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Frozen during DEF:</strong> <code>rerank = 0d</code>
+                    </td>
+                    <td>
+                      <strong>Sequential pipeline:</strong><br>
+                      Donchian Timeout: <code>20d</code><br>
+                      <span class="cell-sub">Direct leaps forbidden</span>
+                    </td>
+                    <td class="num def-val" data-lfl-col="mdd"><strong>-37.34%</strong><br><span class="cell-sub">Full 26.6y: -61.22%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>38.01%</strong><br><span class="cell-sub">Full: 24.96% (373x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.02</strong> / 1.08<br><span class="cell-sub">Stepped Buffer</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>174</strong><br><span class="cell-sub">(10.4/yr · Full 9.0/yr)</span></td>
+                    <td><strong>Institutional Stepped Deleveraging:</strong> Cushions market corrections through intermediate 2x leverage before full liquidation.</td>
+                  </tr>
+
+                  <!-- Row 8: 3-State Multi-Step (Direct Jump) -->
+                  <tr data-lfl-strat="3state_multi">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#818CF8"></span>
+                          <strong>Stepped QLD Buffer (Direct)</strong>
+                        </div>
+                        <span class="family-tag">Stepped QLD Buffer</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Stepped + Direct Jump</strong><br>
+                      <code>TQQQ &harr; QLD &harr; DEF</code><br>
+                      <span class="cell-sub">Emergency fast-track</span>
+                    </td>
+                    <td>
+                      Same as 1-Step baseline.<br>
+                      <em>Emergency Override:</em> Bypasses QLD directly <code>TQQQ &rarr; DEF</code> on severe simultaneous crash breaches.
+                    </td>
+                    <td>
+                      Same as 1-Step baseline.<br>
+                      <em>Calm Bull Promotion:</em> Promotes directly <code>DEF &rarr; TQQQ</code> on calm bull breakout (<code>RVol &lt; 14%</code>, <code>VR &lt; 0.90</code>).
+                    </td>
+                    <td>
+                      <strong>Top Mom (90d / 30d)</strong><br>
+                      <span class="ticker-pill">TLT</span> <span class="ticker-pill">GLD</span> <span class="ticker-pill">XLU</span> <span class="ticker-pill">XLE</span> <span class="ticker-pill pill-cash">BIL</span><br>
+                      <strong>Frozen during DEF:</strong> <code>rerank = 0d</code>
+                    </td>
+                    <td>
+                      <strong>Emergency Direct Leaps:</strong><br>
+                      Donchian Timeout: <code>20d</code><br>
+                      <span class="cell-sub">Direct 3x &rarr; Cash in crash</span>
+                    </td>
+                    <td class="num def-val" data-lfl-col="mdd"><strong>-37.34%</strong><br><span class="cell-sub">Full 26.6y: -61.22%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>39.59%</strong><br><span class="cell-sub">Full: 26.10% (475x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>1.06</strong> / 1.11<br><span class="cell-sub">Fast-Track</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>164</strong><br><span class="cell-sub">(9.8/yr · Full 8.6/yr)</span></td>
+                    <td><strong>Stepped Buffer + Circuit Breaker:</strong> Combines 2x buffer moderation with emergency full liquidation in acute shocks.</td>
+                  </tr>
+
+                  <!-- Row 9: Buy & Hold TQQQ (Benchmark) -->
+                  <tr data-lfl-strat="TQQQ">
+                    <td class="strat-name-col">
+                      <div class="strat-name-cell">
+                        <div class="strat-name-head">
+                          <span class="strat-swatch" style="background:#64748B"></span>
+                          <strong>B&amp;H TQQQ (3x)</strong>
+                        </div>
+                        <span class="family-tag">Passive Reference</span>
+                      </div>
+                    </td>
+                    <td>
+                      <strong>Passive Static Hold</strong><br>
+                      <code>100% TQQQ unhedged</code><br>
+                      <span class="cell-sub">Constant 3x leverage</span>
+                    </td>
+                    <td>
+                      <strong>None</strong><br>
+                      Remains 100% invested through all market conditions.
+                    </td>
+                    <td>
+                      <strong>None</strong><br>
+                      Fully exposed to extended market drawdowns.
+                    </td>
+                    <td>
+                      <strong>None</strong><br>
+                      <span class="cell-sub">Zero hedging assets</span>
+                    </td>
+                    <td>
+                      <strong>None</strong><br>
+                      <span class="cell-sub">No volatility circuit breaker</span>
+                    </td>
+                    <td class="num neg-val" data-lfl-col="mdd"><strong>-81.66%</strong><br><span class="cell-sub">Full 26.6y: -99.97%</span></td>
+                    <td class="num" data-lfl-col="cagr"><strong>39.72%</strong><br><span class="cell-sub">Full: -4.18% (0.32x)</span></td>
+                    <td class="num" data-lfl-col="calmar"><strong>0.49</strong> / 0.83<br><span class="cell-sub">Severe Drag</span></td>
+                    <td class="num" data-lfl-col="switches"><strong>0</strong><br><span class="cell-sub">(0.0/yr)</span></td>
+                    <td><strong>Passive Benchmark Reference:</strong> Illustrates the severe compounding destruction of unhedged 3x drawdowns (-99.97% in 2000–02, -81.66% in 2022).</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: STATE TRANSITIONS & GATE RULES -->
+        <div class="modal-tab-panel" id="tab-transitions" role="tabpanel">
+          <div class="explainer-section">
+            <div class="explainer-banner">
+              <div class="banner-title">Deterministic Signal Telemetry &amp; Execution Protocol</div>
+              <p class="banner-body">
+                All strategy transitions are triggered by continuous quantitative indicators calculated at daily market close.
+                Orders are queued and executed at the <strong>Next-Open (09:30 EST)</strong> using dividend-adjusted Open prices, guaranteeing clean real-world fidelity without lookahead bias.
+              </p>
+            </div>
+
+            <!-- Signal Indicator Definitions -->
+            <h3 class="subhead-title">Quantitative Signal Indicator Definitions</h3>
+            <div class="indicator-grid">
+              <div class="ind-card">
+                <div class="ind-head"><code>RVol-15 (%)</code> · Realized Volatility</div>
+                <div class="ind-body">15-day annualized realized volatility of QQQ, calculated as <code>&radic;252 &times; std(ln(C_t / C_t-1)) &times; 100</code>. Gauges instantaneous equity market turbulence.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>VR</code> · Volatility Ratio</div>
+                <div class="ind-body">Ratio of short-term volatility to medium-term baseline: <code>RVol-15 / RVol-45</code>. Measures volatility acceleration; VR &gt; 1.25 indicates a sudden volatility surge before absolute levels peak.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>SPY vs 200d (%)</code> · Trend Distance</div>
+                <div class="ind-body">Distance of SPY price from its 200-day Simple Moving Average: <code>((P_SPY / SMA_200) - 1) &times; 100</code>. Distinguishes structural bull markets from macro distribution and bear regimes.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>HYG/LQD 20d (%)</code> · Credit Velocity</div>
+                <div class="ind-body">20-day percentage change in the High Yield vs Investment Grade ratio. Drops below -4.0% signal corporate credit distress and liquidity contagion before equity indices crack.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>Donchian Low</code> · Momentum Floor</div>
+                <div class="ind-body">Flagged when QQQ touches its 40d or 50d rolling lowest close while <code>RVol-15 &ge; 16%</code>. Captures swift breakdown momentum regardless of moving average position.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>5d V-Bounce (%)</code> · Recovery Rebound</div>
+                <div class="ind-body">Percentage rebound from the lowest closing price over the previous 5 trading days: <code>((P_t / min_5d(P)) - 1) &times; 100</code>. Used in Gate Logic Mode 2 to re-enter risk-on at market troughs.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>Min Hold (Days)</code> · Whipsaw Cooldown</div>
+                <div class="ind-body">Minimum holding duration enforced upon state entry: <code>min_hold_tqqq = 1–2d</code> and <code>min_hold_def = 3–4d</code>. Suppresses day-to-day whipsaws and prevents buying into false 24-hour dead-cat bounces during waterfalls.</div>
+              </div>
+              <div class="ind-card">
+                <div class="ind-head"><code>Recovery Timeout (Days)</code> · Donchian Decay</div>
+                <div class="ind-body">Enforces a 20–25 trading day timeout (<code>recovery_timeout_days = 25d</code>) following a Donchian breakdown exit. If a rapid <code>+3%–4%</code> V-bounce does not occur, the Donchian penalty decays after 25 days, allowing normal Vol Reset rules to restore equity exposure.</div>
+              </div>
+            </div>
+
+            <!-- Temporal Safeguards Callout Box -->
+            <div class="explainer-banner" style="margin-top:20px; background:var(--bg-subtle);">
+              <div class="banner-title">Temporal Safeguards: Cooldown Periods &amp; Recovery Timeouts</div>
+              <p class="banner-body">
+                While spatial indicators (<code>RVol</code>, <code>VR</code>, <code>SPY Distance</code>, <code>Donchian Low</code>) measure <em>instantaneous volatility and price geometry</em>, two critical <strong>temporal safeguards</strong> protect against behavioral execution traps:<br><br>
+                <strong>1. Minimum Holding Period (Cooldown Filter):</strong> Upon entering DEF, the portfolio is structurally locked in defense for at least <code>min_hold_def</code> days (typically 3 to 4 trading days, matching the weekly cadence). Even if volatility indicators flash a green "entry" on Day 2, re-entry is suppressed. This eliminates expensive transaction friction and prevents buying directly into the second leg of a cascading crash.<br><br>
+                <strong>2. Donchian Recovery Timeout (Anti-Paralysis Decay):</strong> Exiting on a 40d/50d Donchian Low indicates severe momentum breakdown. Re-entry requires either a confirmed <code>5d V-Bounce &ge; +3.0%–4.0%</code> OR an elapsed duration of <code>&ge; 25 trading days</code> (approx. 5 calendar weeks). This ensures that if the market experiences a prolonged, grinding "U-shaped" or sideways bottom without a sharp V-bounce, the strategy does not remain permanently paralyzed in defensive assets.
+              </p>
+            </div>
+
+            <!-- 2-State Gate Transition Matrix -->
+            <h3 class="subhead-title" style="margin-top:20px;">2-State Transition Rules (TQQQ &harr; DEF)</h3>
+            <div class="rules-table-wrap">
+              <table class="rules-table">
+                <thead>
+                  <tr>
+                    <th>Transition Event</th>
+                    <th>Required Signal Conditions (Evaluated at Close)</th>
+                    <th>Safety Guards &amp; Exceptions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>De-Risk: TQQQ &rarr; DEF</strong><br><span class="table-sub">Exit Risk-On to Defensive Sleeve</span></td>
+                    <td>
+                      Triggered if <strong>ANY</strong> of the following occur:
+                      <ul class="rule-bullets">
+                        <li><code>RVol-15 &gt; Exit RVol</code> (e.g. &gt; 24.0% for Low-DD, &gt; 25.0% for Max-Ret)</li>
+                        <li><code>VR &gt; Exit VR</code> (e.g. &gt; 1.35 for Low-DD, &gt; 1.45 for Max-Ret)</li>
+                        <li><code>SPY vs 200d &lt; Exit SPY Floor</code> (e.g. &lt; -2.5% or -3.0%)</li>
+                        <li><code>QQQ 50d Donchian Low</code> touched while <code>RVol-15 &ge; 16%</code></li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Min Hold TQQQ:</strong> Strategy must remain in TQQQ for at least 1–2 days before an exit is permitted.<br>
+                      <strong>Strong-Bull RVol Buffer:</strong> When SPY is comfortably above its 200d SMA, an extra RVol buffer (+1% to +6%) can be added to let volatility breathe without triggering exits.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Re-Entry: DEF &rarr; TQQQ</strong><br><span class="table-sub">Restore 100% Risk-On Leverage</span></td>
+                    <td>
+                      Governed by the configured <strong>Gate Logic Mode</strong>:
+                      <ul class="rule-bullets">
+                        <li><strong>Mode 0 (Strict AND):</strong> Requires <code>RVol &lt; Entry RVol</code> <em>AND</em> <code>VR &lt; Entry VR</code> <em>AND</em> <code>SPY &gt; Entry SPY</code>.</li>
+                        <li><strong>Mode 1 (Vol OR):</strong> Requires (<code>RVol &lt; Entry RVol</code> <em>OR</em> <code>VR &lt; Entry VR</code>) <em>AND</em> <code>SPY &gt; Entry SPY</code>.</li>
+                        <li><strong>Mode 2 (Strict OR Fast V-Bounce Recovery):</strong> Standard Vol Reset (<code>RVol &lt; 22%</code>, <code>VR &lt; 1.30</code>) <em>OR</em> if exited via Donchian breakdown, re-enters immediately on <code>5d V-Bounce &ge; 4.0%</code> with VR expanding, or after 25 days timeout.</li>
+                      </ul>
+                    </td>
+                    <td>
+                      <strong>Min Hold DEF:</strong> Strategy must hold defensive sleeve for at least 3–4 days before re-entry can trigger, suppressing expensive whipsaw churn.<br>
+                      <strong>Donchian Recovery Timeout:</strong> When exited via Donchian breakdown, the fast V-bounce requirement decays after 25 trading days, after which standard Vol Reset rules govern re-entry.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- 3-State Stepped Pipeline Rules -->
+            <h3 class="subhead-title" style="margin-top:20px;">3-State Stepped Pipeline Rules (TQQQ &harr; QLD &harr; DEF)</h3>
+            <div class="rules-table-wrap">
+              <table class="rules-table">
+                <thead>
+                  <tr>
+                    <th>Transition Vector</th>
+                    <th>Exact Signal Thresholds</th>
+                    <th>Operational Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>TQQQ &rarr; QLD</strong> (De-Risk)</td>
+                    <td><code>RVol-15 &gt; 18.0%</code> OR <code>VR &gt; 1.25</code> OR <code>SPY &lt; -3.0%</code></td>
+                    <td>De-escalates from 3x to 2x leverage at initial signs of market hesitation.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>QLD &rarr; DEF</strong> (Full Exit)</td>
+                    <td><code>RVol-15 &gt; 36.0%</code> OR <code>VR &gt; 1.40</code> OR <code>SPY &lt; -3.0%</code> OR <code>Credit &lt; -4.0%</code> OR <code>Donchian 40d Low</code></td>
+                    <td>Abandons equity exposure entirely into defensive assets during confirmed bear regimes.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>DEF &rarr; QLD</strong> (Stabilization)</td>
+                    <td><code>RVol-15 &lt; 25.0%</code> AND <code>VR &lt; 1.10</code> AND <code>SPY &gt; -1.5%</code> (plus V-bounce or 20d timeout if via Donchian)</td>
+                    <td>Re-enters via 2x leverage to participate in early recovery while limiting downside.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>QLD &rarr; TQQQ</strong> (Promotion)</td>
+                    <td><code>RVol-15 &lt; 14.0%</code> AND <code>VR &lt; 0.90</code> AND <code>SPY &gt; +3.0%</code></td>
+                    <td>Promotes to full 3x leverage only under certified "Calm Bull" regime conditions.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Direct Jumps</strong> (Multi-Step Only)</td>
+                    <td><code>TQQQ &rarr; DEF</code> if QLD exit criteria met simultaneously; <code>DEF &rarr; TQQQ</code> if calm bull criteria met directly.</td>
+                    <td>Emergency bypass to escape severe market crashes in a single session.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: DEFENSIVE SLEEVE SELECTION -->
+        <div class="modal-tab-panel" id="tab-defensive" role="tabpanel">
+          <div class="explainer-section">
+            <div class="explainer-banner">
+              <div class="banner-title">The Three-Gate Quantitative Defensive Selection Algorithm</div>
+              <p class="banner-body">
+                When a strategy enters the Defensive state (<strong>DEF</strong>), capital is not merely parked in static cash.
+                The model dynamically evaluates an uncorrelated multi-asset defensive universe to capture defensive alpha, backed by a mathematical three-gate safety filter and an automated risk-free cash fallback.
+              </p>
+            </div>
+
+            <!-- Defensive Universe Overview -->
+            <h3 class="subhead-title">Candidate Defensive Universe &amp; Macro Regimes</h3>
+            <div class="def-universe-grid">
+              <div class="def-asset-card">
+                <div class="def-head"><span class="ticker-pill">TLT</span><strong>iShares 20+ Year Treasury Bond ETF</strong></div>
+                <p class="def-desc">Long-duration US Treasuries. Shines as a flight-to-safety duration hedge during growth panics, equity crashes, and disinflationary recessions.</p>
+              </div>
+              <div class="def-asset-card">
+                <div class="def-head"><span class="ticker-pill">GLD</span><strong>SPDR Gold Shares</strong></div>
+                <p class="def-desc">Physical gold bullion. Protects against currency debasement, stagflation, geopolitical turmoil, and negative real interest rates.</p>
+              </div>
+              <div class="def-asset-card">
+                <div class="def-head"><span class="ticker-pill">XLU</span><strong>Utilities Select Sector SPDR ETF</strong></div>
+                <p class="def-desc">Essential low-beta defensive equity sector. Provides steady dividend yields and resilience during late-cycle market slowdowns.</p>
+              </div>
+              <div class="def-asset-card">
+                <div class="def-head"><span class="ticker-pill">XLE</span><strong>Energy Select Sector SPDR ETF</strong></div>
+                <p class="def-desc">Energy equities and commodity exposure. Serves as a potent hedge during oil supply disruptions, wars, and commodity-driven inflation.</p>
+              </div>
+              <div class="def-asset-card highlight-cash">
+                <div class="def-head"><span class="ticker-pill pill-cash">BIL</span><strong>SPDR 1-3 Month T-Bill ETF (Cash Equivalent)</strong></div>
+                <p class="def-desc">Ultra-short risk-free cash equivalent. 0% equity beta, 0% duration risk. The automated default fallback when all risk assets are declining.</p>
+              </div>
+            </div>
+
+            <!-- The Three-Gate Quality Screen -->
+            <h3 class="subhead-title" style="margin-top:20px;">The Three-Gate Defensive Safety Filter</h3>
+            <div class="filter-steps-wrap">
+              <div class="filter-step">
+                <div class="step-badge">Gate 1</div>
+                <div class="step-content">
+                  <strong>Positive Long-Term Momentum: <code>Mom_Long &gt; 0.0%</code></strong>
+                  <p>Evaluates the trailing 90-day (or 63-day / 60-day) percentage return: <code>((Price_t / Price_t-90d) - 1) &times; 100 &gt; 0%</code>. Ensures the asset is in an established multi-month uptrend.</p>
+                </div>
+              </div>
+              <div class="filter-step">
+                <div class="step-badge">Gate 2</div>
+                <div class="step-content">
+                  <strong>Positive Short-Term Momentum: <code>Mom_Short &gt; 0.0%</code></strong>
+                  <p>Evaluates the trailing 30-day (or 21-day / 20-day) percentage return: <code>((Price_t / Price_t-30d) - 1) &times; 100 &gt; 0%</code>. Confirms that recent price action remains positive and is not rolling over.</p>
+                </div>
+              </div>
+              <div class="filter-step">
+                <div class="step-badge">Gate 3</div>
+                <div class="step-content">
+                  <strong>Overextension Ceiling Cap: <code>Price / SMA-50 &le; +15.0%</code></strong>
+                  <p>Calculates extension above the 50-day moving average: <code>((Price_t / SMA_50) - 1) &times; 100 &le; 15%</code> (or 20%). Prevents buying defensive assets after parabolic blow-off spikes (e.g. panic buying Treasuries at peak euphoria), protecting against severe mean-reversion pullbacks.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Ranking & Fallback Algorithm -->
+            <div class="explainer-banner" style="margin-top:20px; background:var(--bg-subtle);">
+              <div class="banner-title">Ranking Algorithm &amp; The Automated Cash Fallback (BIL)</div>
+              <p class="banner-body">
+                <strong>Ranking Among Qualifiers:</strong> All assets in the defensive universe (TLT, GLD, XLU, XLE) that pass all three gates are ranked by Long-Term Momentum (<code>Mom_Long</code>). The highest-scoring candidate is awarded 100% allocation.<br><br>
+                <strong>The Zero-Risk Cash Fallback (BIL):</strong> If <strong>none</strong> of the four defensive ETFs satisfy all three gates simultaneously (a frequent occurrence during aggressive interest rate hikes and stagflationary shocks, such as 2022 when both equities and long-duration Treasuries crashed), the algorithm automatically defaults 100% of the portfolio into <strong>BIL (Cash T-Bills)</strong>.
+                This automated safety circuit prevents capital loss in hostile macro environments where traditional diversification fails.
+              </p>
+            </div>
+
+            <!-- Cadence Comparison -->
+            <h3 class="subhead-title" style="margin-top:20px;">Execution Cadence: Pure Block vs Active Weekly Rotation</h3>
+            <div class="rules-table-wrap">
+              <table class="rules-table">
+                <thead>
+                  <tr>
+                    <th>Execution Cadence</th>
+                    <th>Defensive Re-Ranking Frequency</th>
+                    <th>Turnover &amp; Tactical Characteristics</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Pure Block (Low-DD &amp; Max-Ret)</strong></td>
+                    <td><code>rerank_def_days = 0</code><br><span class="table-sub">Frozen at Entry</span></td>
+                    <td>The top defensive asset is selected on the date the de-risking transition is triggered and locked for the entire defensive block. Produces <strong>zero intra-block turnover</strong> and avoids whipsaw re-allocations during brief defensive stints.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Weekly Rotation (Weekly DEF Rot)</strong></td>
+                    <td><code>rerank_def_days = 5</code><br><span class="table-sub">Re-Ranked Every 5 Sessions</span></td>
+                    <td>Every 5 trading sessions within a defensive regime, the model re-runs the three-gate screen across TLT, GLD, XLU, XLE, and BIL. If leadership shifts (e.g., from Energy to Gold or Cash), capital is rotated, maximizing defensive return during multi-month bear markets.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: ANTI-OVERFITTING & NEW SIGNALS -->
+        <div class="modal-tab-panel" id="tab-overfitting" role="tabpanel">
+          <div class="explainer-section">
+            <div class="explainer-banner">
+              <div class="banner-title">Scientific Anti-Overfitting Protocol across 27.6 Years (1999–2026, 6,685 Sessions)</div>
+              <p class="banner-body">
+                High-leverage strategies (3x TQQQ) are acutely vulnerable to <em>data snooping</em>, <em>p-hacking</em>, and <em>selection bias</em>.
+                To ensure robust out-of-sample resilience across severe macro shocks (the -85% Dot-Com crash, 2008 GFC, 2020 COVID panic, and 2022 rate bear), all candidate signals and permutations must survive a rigorous <strong>7-layer anti-overfitting battery</strong>.
+              </p>
+            </div>
+
+            <!-- New Signals Evaluated -->
+            <h3 class="subhead-title" style="margin-top:20px;">New Market Signal Feature Engineering</h3>
+            <div class="filter-steps-wrap">
+              <div class="filter-step">
+                <div class="step-badge">Signal 1</div>
+                <div class="step-content">
+                  <strong>Wilder 14-day RSI on QQQ: Oversold Knife-Catching Filter</strong>
+                  <p>Calculates exponential smoothed gains/losses: <code>RSI = 100 - (100 / (1 + RS))</code>. In fast waterfall panics (e.g., Oct 2008 or March 2020), volatility reset indicators can trigger premature re-entry while tech equities are still collapsing. A minimum RSI threshold (<code>RSI &ge; 36.0</code>) acts as a mandatory confirmation gate, verifying that selling capitulation has halted before re-entering 3x leverage.</p>
+                </div>
+              </div>
+              <div class="filter-step">
+                <div class="step-badge">Signal 2</div>
+                <div class="step-content">
+                  <strong>Dual Trend: SPY 50-day SMA Distance &amp; 50d/200d Cross Ratio</strong>
+                  <p>Evaluates intermediate market trend health: <code>SPY / SMA_50 - 1 &lt; -1.5%</code>. While the 200-day SMA guards against multi-year bear regimes, intermediate 50-day deteriorations provide an earlier warning signal during aggressive regime shifts, preventing severe drawdown accumulation before long-term moving averages roll over.</p>
+                </div>
+              </div>
+              <div class="filter-step">
+                <div class="step-badge">Signal 3</div>
+                <div class="step-content">
+                  <strong>Flight-to-Safety Macro Momentum: TLT vs SPY 10-day Velocity</strong>
+                  <p>Measures capital velocity escaping equities into safe-haven sovereign Treasuries: <code>(TLT/SPY) / (TLT/SPY)<sub>t-10</sub> - 1 &gt; +4.5%</code>. Sudden spikes in relative Treasury demand reflect institutional de-risking and liquidity contraction, triggering pre-emptive defensive reallocations.</p>
+                </div>
+              </div>
+              <div class="filter-step">
+                <div class="step-badge">Signal 4</div>
+                <div class="step-content">
+                  <strong>Normalized MACD Histogram on QQQ (12, 26, 9)</strong>
+                  <p>Normalized MACD oscillator: <code>((EMA_12 - EMA_26) - Signal_9) / Price &times; 100</code>. Captures momentum divergence and acceleration, distinguishing healthy consolidations from structural trend reversals.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- The 7-Layer Anti-Overfitting Battery -->
+            <h3 class="subhead-title" style="margin-top:24px;">The 7-Layer Anti-Overfitting Battery</h3>
+            <div class="rules-table-wrap">
+              <table class="rules-table">
+                <thead>
+                  <tr>
+                    <th>Guard Method</th>
+                    <th>Academic Reference</th>
+                    <th>Validation Criterion &amp; Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Target Shuffling Permutation Test</strong></td>
+                    <td>David Aronson (2006), <em>Evidence-Based Technical Analysis</em></td>
+                    <td>500 Monte Carlo trials randomizing return blocks to destroy temporal signal association. Strategies must achieve <strong>empirical p &lt; 0.05</strong> and <strong>z-score &gt; 1.96</strong>, proving signal predictive power is not an artifact of random market noise.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Signal Noise &amp; Slippage Stress Test</strong></td>
+                    <td>Execution Fragility Analysis</td>
+                    <td>Perturbs all continuous inputs (RVol, VR, SPY dist, RSI) with Gaussian noise (&plusmn;5%) and imposes a mandatory <strong>10 bps per-switch slippage penalty</strong> over 50 simulation runs. Strategies must retain <strong>&ge; 80% of baseline CAGR</strong> to rule out knife-edge sensitivity.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Crisis vs Secular Bull Regime Invariance</strong></td>
+                    <td>Macro Regime Stress Testing</td>
+                    <td>Separates the 27.6-year dataset into historic crisis regimes (Dot-Com 2000-02, GFC 2007-09, COVID 2020, Rate Bear 2022) vs secular bull regimes. Strategies must demonstrate positive crisis alpha (<strong>Alpha &gt; 0% vs TQQQ</strong>) while maintaining <strong>Bull Sharpe &ge; 0.70</strong>.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Combinatorial Purged Cross-Validation (CPCV) &amp; PBO</strong></td>
+                    <td>Marcos Lopez de Prado &amp; David Bailey (2014)</td>
+                    <td>16 combinatorial sub-sample splits with 10-session purging and embargoing. Probability of Backtest Overfitting across candidate models is <strong>PBO = 0.100 (10%)</strong>, safely below the 0.50 warning threshold.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Parameter Plateau Stability Surface</strong></td>
+                    <td>Surface Gradient Stencil</td>
+                    <td>Evaluates a 5-point parameter stencil around operational thresholds (&plusmn;2% RVol, &plusmn;0.10 VR). Verifies that performance sits on a broad, flat plateau rather than an overfitted "cliff", requiring <strong>Plateau Ratio &ge; 0.85</strong>.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Deflated Sharpe Ratio (DSR)</strong></td>
+                    <td>Bailey &amp; Lopez de Prado (2014)</td>
+                    <td>Explicitly penalizes Sharpe ratios for the number of backtest permutations evaluated (N=1,500), track record length, and return non-normality (skewness and kurtosis).</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Stationary Block Bootstrap</strong></td>
+                    <td>Politis &amp; Romano (1994)</td>
+                    <td>300 pseudo-historical return paths constructed via random geometric block lengths (L=20). Computes conservative 5th percentile CAGR and 95th percentile worst-tail Max Drawdown.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Permutation Comparison Matrix -->
+            <h3 class="subhead-title" style="margin-top:24px;">Permutation Performance &amp; Overfitting Scorecard (1999–2026, 6,698 Sessions)</h3>
+            <div class="rules-table-wrap">
+              <table class="rules-table">
+                <thead>
+                  <tr>
+                    <th>Strategy Permutation</th>
+                    <th class="num">CAGR</th>
+                    <th class="num">Max DD</th>
+                    <th class="num">Sharpe</th>
+                    <th class="num">Boot P5</th>
+                    <th class="num">Noise Ret %</th>
+                    <th class="num">Crisis α</th>
+                    <th class="num">Target Shuff p-val</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Dual-Engine Anti-Overfit E2 (N2+N3)</strong></td>
+                    <td class="num pos-val"><strong>40.57%</strong></td>
+                    <td class="num pos-val"><strong>-37.17%</strong></td>
+                    <td class="num pos-val"><strong>1.08</strong></td>
+                    <td class="num pos-val">26.50%</td>
+                    <td class="num pos-val">82.4%</td>
+                    <td class="num pos-val">+90.9%</td>
+                    <td class="num pos-val">0.0020 (Z=5.8)</td>
+                    <td><span class="status-pill" style="background:rgba(52,211,153,0.2);color:#34D399">Zero-Peek Best Calmar</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Dual-Engine Tail-Guard E4 (B2+N3)</strong></td>
+                    <td class="num pos-val"><strong>37.88%</strong></td>
+                    <td class="num pos-val"><strong>-37.17%</strong></td>
+                    <td class="num pos-val"><strong>1.03</strong></td>
+                    <td class="num pos-val">23.64%</td>
+                    <td class="num pos-val">84.8%</td>
+                    <td class="num pos-val">+85.1%</td>
+                    <td class="num pos-val">0.0020 (Z=5.8)</td>
+                    <td><span class="status-pill" style="background:rgba(251,191,36,0.2);color:#FBBF24">Top Markov Tail</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>OOS-Pure VR60 Weekly (N2)</strong></td>
+                    <td class="num pos-val"><strong>43.22%</strong></td>
+                    <td class="num pos-val"><strong>-47.98%</strong></td>
+                    <td class="num pos-val"><strong>1.09</strong></td>
+                    <td class="num pos-val">28.16%</td>
+                    <td class="num pos-val">82.2%</td>
+                    <td class="num pos-val">+91.1%</td>
+                    <td class="num pos-val">0.0020 (Z=6.2)</td>
+                    <td><span class="status-pill" style="background:rgba(96,165,250,0.2);color:#60A5FA">OOS Single #1</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Synth-1st Structural QLD (N3)</strong></td>
+                    <td class="num pos-val"><strong>37.19%</strong></td>
+                    <td class="num pos-val"><strong>-42.75%</strong></td>
+                    <td class="num pos-val"><strong>1.02</strong></td>
+                    <td class="num pos-val">23.25%</td>
+                    <td class="num pos-val">82.3%</td>
+                    <td class="num pos-val">+90.2%</td>
+                    <td class="num pos-val">0.0020 (Z=4.9)</td>
+                    <td><span class="status-pill" style="background:rgba(34,211,238,0.2);color:#22D3EE">Crash Shield #1</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Bull-Buffered Weekly Rotation</strong></td>
+                    <td class="num pos-val"><strong>43.78%</strong></td>
+                    <td class="num pos-val"><strong>-45.60%</strong></td>
+                    <td class="num pos-val"><strong>1.10</strong></td>
+                    <td class="num pos-val">26.36%</td>
+                    <td class="num pos-val">82.9%</td>
+                    <td class="num pos-val">+84.8%</td>
+                    <td class="num pos-val">0.0020 (Z=7.6)</td>
+                    <td><span class="status-pill" style="background:rgba(20,184,166,0.2);color:#14B8A6">#1 Overall</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Max-Return Pure Block [B2]</strong></td>
+                    <td class="num pos-val"><strong>37.11%</strong></td>
+                    <td class="num pos-val"><strong>-48.82%</strong></td>
+                    <td class="num pos-val"><strong>0.98</strong></td>
+                    <td class="num pos-val">21.29%</td>
+                    <td class="num pos-val">84.3%</td>
+                    <td class="num pos-val">+78.2%</td>
+                    <td class="num pos-val">0.0020 (Z=6.5)</td>
+                    <td><span class="status-pill" style="background:rgba(56,189,248,0.2);color:#38BDF8">Top Return</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Weekly DEF Rotation</strong></td>
+                    <td class="num pos-val"><strong>36.44%</strong></td>
+                    <td class="num pos-val"><strong>-50.11%</strong></td>
+                    <td class="num pos-val"><strong>0.97</strong></td>
+                    <td class="num pos-val">19.26%</td>
+                    <td class="num pos-val">95.4%</td>
+                    <td class="num pos-val">+74.2%</td>
+                    <td class="num pos-val">0.0020 (Z=6.4)</td>
+                    <td><span class="status-pill" style="background:rgba(16,185,129,0.2);color:#10B981">Top Active</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Low-DD Pure Block [B1]</strong></td>
+                    <td class="num pos-val"><strong>36.30%</strong></td>
+                    <td class="num pos-val"><strong>-48.82%</strong></td>
+                    <td class="num pos-val"><strong>0.97</strong></td>
+                    <td class="num pos-val">20.73%</td>
+                    <td class="num pos-val">81.6%</td>
+                    <td class="num pos-val">+75.5%</td>
+                    <td class="num pos-val">0.0020 (Z=6.2)</td>
+                    <td><span class="status-pill" style="background:rgba(16,185,129,0.2);color:#10B981">Lowest DD</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>RSI-14 Recovery Filter</strong></td>
+                    <td class="num"><strong>33.58%</strong></td>
+                    <td class="num"><strong>-70.56%</strong></td>
+                    <td class="num"><strong>0.91</strong></td>
+                    <td class="num">16.82%</td>
+                    <td class="num pos-val">92.7%</td>
+                    <td class="num pos-val">+66.5%</td>
+                    <td class="num pos-val">0.0020 (Z=6.0)</td>
+                    <td><span class="status-pill" style="background:rgba(236,72,153,0.2);color:#EC4899">Passed</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Flight-to-Safety Macro</strong></td>
+                    <td class="num"><strong>32.58%</strong></td>
+                    <td class="num"><strong>-64.68%</strong></td>
+                    <td class="num"><strong>0.91</strong></td>
+                    <td class="num">16.63%</td>
+                    <td class="num pos-val">89.9%</td>
+                    <td class="num pos-val">+70.6%</td>
+                    <td class="num pos-val">0.0020 (Z=5.8)</td>
+                    <td><span class="status-pill" style="background:rgba(6,182,212,0.2);color:#06B6D4">Passed</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Multi-Signal All-Weather</strong></td>
+                    <td class="num"><strong>21.91%</strong></td>
+                    <td class="num pos-val"><strong>-63.01%</strong></td>
+                    <td class="num"><strong>0.70</strong></td>
+                    <td class="num">7.64%</td>
+                    <td class="num pos-val">98.7%</td>
+                    <td class="num pos-val">+61.2%</td>
+                    <td class="num pos-val">0.0020 (Z=3.8)</td>
+                    <td><span class="status-pill">High Defense</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Passive Buy &amp; Hold TQQQ</strong></td>
+                    <td class="num neg-val"><strong>-4.18%</strong></td>
+                    <td class="num neg-val"><strong>-99.97%</strong></td>
+                    <td class="num neg-val"><strong>0.24</strong></td>
+                    <td class="num neg-val">-35.1%</td>
+                    <td class="num neg-val">N/A</td>
+                    <td class="num neg-val">0.0%</td>
+                    <td class="num neg-val">N/A</td>
+                    <td><span class="status-pill" style="background:rgba(239,68,68,0.2);color:#EF4444">Catastrophic</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Sleeve % Comparison Inspector Modal -->
+  <div id="sleeveCompareModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="sleeveModalTitle" aria-describedby="sleeveModalDesc">
+    <div class="modal-card" id="sleeveModalCard">
+      <header class="modal-header">
+        <div class="modal-header-text">
+          <div class="modal-header-tags" id="sleeveModalHeaderTags">
+            <span class="meta-chip">Active Sleeve % Comparison</span>
+          </div>
+          <h2 id="sleeveModalTitle" class="modal-title">Active Sleeve % Performance &amp; Attribution Comparison</h2>
+          <p id="sleeveModalDesc" class="modal-subtitle">Side-by-side % return, trailing momentum, 3-gate qualification, and window attribution across all active sleeves.</p>
+        </div>
+        <button type="button" class="modal-close-btn" id="closeSleeveModalBtn" aria-label="Close active sleeve comparison dialog">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M1 1L13 13M1 13L13 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+
+      <!-- Quick Sleeve Selector Bar inside Modal -->
+      <div class="sleeve-selector-bar" id="sleeveModalQuickBar" role="toolbar" aria-label="Select active sleeve to highlight"></div>
+
+      <!-- Modal Body (Dynamic Content) -->
+      <div class="modal-body" id="sleeveModalBody"></div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

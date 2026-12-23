@@ -313,27 +313,10 @@
               <button
                 type="button"
                 class="wb-tab active"
-                id="wbTabTelemetry"
-                role="tab"
-                aria-selected="true"
-                aria-controls="wbPanelTelemetry"
-                data-wb-tab="telemetry"
-              >
-                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                  <path d="M1.5 12.5L5.5 8L8.5 10.5L14.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M1.5 3.5H14.5" stroke-opacity="0.45" />
-                </svg>
-                <span>Regime Telemetry &amp; Charts</span>
-                <span class="wb-tab-badge" id="rosterActiveBadge">Loading...</span>
-              </button>
-              <button
-                type="button"
-                class="wb-tab"
                 id="wbTabBacktest"
                 role="tab"
-                aria-selected="false"
+                aria-selected="true"
                 aria-controls="wbPanelBacktest"
-                tabindex="-1"
                 data-wb-tab="backtest"
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -342,6 +325,23 @@
                 </svg>
                 <span>Backtest &amp; Strategy Selector</span>
                 <span class="wb-tab-badge wb-tab-badge-muted" id="wbCatalogCountBadge">25</span>
+              </button>
+              <button
+                type="button"
+                class="wb-tab"
+                id="wbTabTelemetry"
+                role="tab"
+                aria-selected="false"
+                aria-controls="wbPanelTelemetry"
+                tabindex="-1"
+                data-wb-tab="telemetry"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M1.5 12.5L5.5 8L8.5 10.5L14.5 3.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M1.5 3.5H14.5" stroke-opacity="0.45" />
+                </svg>
+                <span>Regime Telemetry &amp; Charts</span>
+                <span class="wb-tab-badge wb-tab-badge-muted" id="rosterActiveBadge">Loading...</span>
               </button>
             </div>
             <div class="roster-live-summary" id="rosterLiveSummary" aria-label="Active strategies current holdings summary"></div>
@@ -356,19 +356,18 @@
               <button type="button" class="roster-preset-btn" data-roster-preset="all" title="Show every strategy in the catalog">All</button>
               <button type="button" class="roster-preset-btn roster-clear-btn" data-roster-preset="tqqq_only" title="Hide all strategies and compare Buy &amp; Hold TQQQ only">TQQQ Only</button>
             </div>
-            <button type="button" class="wb-tab-jump-btn" id="wbQuickSwitchTabBtn" title="Open Backtest Matrix &amp; Strategy Selector tab">
-              <span id="wbQuickSwitchTabLabel">Select &amp; Compare All →</span>
+            <button type="button" class="wb-tab-jump-btn" id="wbQuickSwitchTabBtn" title="Open Regime Telemetry &amp; Charts with your selected strategies">
+              <span id="wbQuickSwitchTabLabel">View Selected on Charts →</span>
             </button>
           </div>
         </div>
 
-        <!-- TAB PANEL 2: Unified Backtest Matrix & Strategy Selector -->
+        <!-- TAB PANEL 1: Unified Backtest Matrix & Strategy Selector -->
         <div
           id="wbPanelBacktest"
           class="wb-tabpanel"
           role="tabpanel"
           aria-labelledby="wbTabBacktest"
-          hidden
         >
           <section class="strategy-roster-section matrix-selector-deck" id="strategyRosterSection" aria-label="Backtest matrix and strategy selector controls">
             <!-- Band 1: Search, Family, Sort, Scope & Benchmarks -->
@@ -410,6 +409,10 @@
                   <option value="burke">Burke Ratio (High → Low)</option>
                   <option value="cagr">CAGR (High → Low)</option>
                   <option value="cagr_ex_best_year">Ex-Best Yr CAGR (High → Low)</option>
+                  <option value="def_only_cagr">DEF-Only CAGR (High → Low)</option>
+                  <option value="whipsaw_drag">Whipsaw Drag (Least Bleed)</option>
+                  <option value="max_tuw">Max TUW (Fastest Recovery)</option>
+                  <option value="worst_year_ret">Worst Year (Shallowest)</option>
                   <option value="sharpe">Sharpe (High → Low)</option>
                   <option value="mdd">Max DD (Shallowest)</option>
                   <option value="turnover">Turnover (Lowest)</option>
@@ -538,6 +541,10 @@
                       </span>
                     </th>
                     <th scope="col" class="num sortable-th" data-sort-col="cagr_ex_best_year" tabindex="0" title="Best-Year Exclusion CAGR: annualized CAGR after removing the single highest-returning calendar year in the active window (requires ≥ 2 calendar years).">Ex-Best Yr <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="def_only_cagr" tabindex="0" title="Defensive-Only CAGR: annualized return earned strictly on DEF sessions (per 252 defensive days held), plus excess vs risk-free SGOV over those exact sessions.">DEF CAGR <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="whipsaw_drag" tabindex="0" title="Annualized Whipsaw Drag (%/yr): annualized geometric loss from completed holding blocks lasting ≤10 trading days that exited at a loss, plus % of completed blocks that whipsawed.">Whipsaw <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="max_tuw" tabindex="0" title="Max Time Under Water: longest continuous stretch spent strictly below a prior all-time equity high (in months and trading days).">Max TUW <span class="sort-ind">↕</span></th>
+                    <th scope="col" class="num sortable-th" data-sort-col="worst_year_ret" tabindex="0" title="Worst Calendar Year return (%) in the active window, paired with the % of rolling 252-day (12-month) periods that finished positive.">Worst Yr · 12M+ <span class="sort-ind">↕</span></th>
                     <th scope="col" class="num sortable-th" data-sort-col="switches" tabindex="0" title="Click to sort by Total Regime Switches">Switches <span class="sort-ind">↕</span></th>
                     <th scope="col" class="num sortable-th" data-sort-col="pct_tqqq" tabindex="0" title="Click to sort by TQQQ Time Allocation (%)">Alloc (3x/2x/D) <span class="sort-ind">↕</span></th>
                     <th scope="col" class="num sortable-th" data-sort-col="cagr_h2" tabindex="0" title="Click to sort by 2nd Half Subperiod CAGR"><span id="subperiodCagrHeader">Pre / Post CAGR</span> <span class="sort-ind">↕</span></th>
@@ -547,7 +554,7 @@
                   </tr>
                 </thead>
                 <tbody id="kpiMatrixBody">
-                  <tr><td colspan="21" class="loading-cell">Loading strategy telemetry...</td></tr>
+                  <tr><td colspan="25" class="loading-cell">Loading strategy telemetry...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -555,12 +562,13 @@
           </section>
         </div>
 
-        <!-- TAB PANEL 1: Live Regime Telemetry & Charts -->
+        <!-- TAB PANEL 2: Live Regime Telemetry & Charts -->
         <div
           id="wbPanelTelemetry"
           class="wb-tabpanel"
           role="tabpanel"
           aria-labelledby="wbTabTelemetry"
+          hidden
         >
         <!-- Synchronized Regime State Ribbons + Equity/Drawdown Canvas -->
         <section class="chart-stage-section" aria-label="Synchronized regime ribbons and equity drawdown chart">

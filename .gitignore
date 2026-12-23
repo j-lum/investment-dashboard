@@ -20,6 +20,9 @@ ENV/
 .agents/
 .impeccable/
 
+# Generated static GitHub Pages bundle
+_site/
+
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
 

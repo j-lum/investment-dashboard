@@ -1,9 +1,7 @@
 name: 2-State Weekly DEF Rotation Sentinel
 
 on:
-  schedule:
-    # 21:15 UTC Mon-Fri = 4:15 PM ET (15 mins after US stock market close)
-    - cron: '15 21 * * 1-5'
+  # Daily scheduled data refresh, sentinel check, and GitHub Pages build now run in daily_dashboard_pages.yml
   workflow_dispatch:
 
 permissions:

@@ -128,10 +128,10 @@ class WorkbenchRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
-        if path == "/api/data":
+        if path in ("/api/data", "/api/data.json"):
             self._send_json(ENGINE.base_payload)
             return
-        if path == "/api/status":
+        if path in ("/api/status", "/api/status.json"):
             self._send_json({
                 "ok": True,
                 "latest_date": ENGINE.dates[-1] if ENGINE and ENGINE.dates else None,

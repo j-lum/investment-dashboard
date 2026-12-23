@@ -1134,6 +1134,8 @@ def evaluate_and_upsert_global_basket_strategies() -> None:
     suite = run_global_basket_suite(s_idx, feats_anti, gb_mats)
 
     tqqq_eq = px_c["TQQQ"].values[loc0:] / px_o["TQQQ"].values[loc0]
+    cash_tk = "SGOV" if "SGOV" in px_c.columns else "BIL"
+    sgov_eq = px_c[cash_tk].values[loc0:] / px_o[cash_tk].values[loc0]
     close_mat = gb_mats["close_mat"]
     m_len = len(dates)
     ret_mat = close_mat[loc0:] / close_mat[loc0 - 1 : -1] - 1.0
@@ -1190,7 +1192,11 @@ def evaluate_and_upsert_global_basket_strategies() -> None:
         w_mat = res["weights"]
 
         t_ret, cagr, mdd, shp, _, cal = compute_metrics_numba(eq, int(sw_yr * 26.5))
-        ext_r = compute_full_risk_telemetry(eq, dates, top_n=10)
+        reg_seq = [res["regimes"][loc0 + j - 1] for j in range(m_len)]
+        ast_seq = [res["assets"][loc0 + j - 1] for j in range(m_len)]
+        ext_r = compute_full_risk_telemetry(
+            eq, dates, top_n=10, regimes=reg_seq, assets=ast_seq, sgov_eq=sgov_eq
+        )
         bc, bd, bcal, bmk = bootstrap_strategy_returns_numba(eq, tqqq_eq, 20, 500, True, 42)
         b_res = summarize_bootstrap_results(bc, bd, bcal, bmk)
         dsr_res = compute_psr_and_dsr(eq, n_trials_evaluated=1500)
@@ -1247,6 +1253,14 @@ def evaluate_and_upsert_global_basket_strategies() -> None:
             "cagr_ex_top10_%": ext_r["cagr_ex_top10_pct"],
             "cagr_ex_best_yr_%": ext_r["cagr_ex_best_year_pct"],
             "best_year": ext_r["best_year"],
+            "worst_year": ext_r["worst_year"],
+            "worst_year_ret_%": ext_r["worst_year_ret_pct"],
+            "max_tuw_days": ext_r["max_tuw_days"],
+            "pos_roll_12m_%": ext_r["pos_roll_12m_pct"],
+            "def_only_cagr_%": ext_r["def_only_cagr_pct"],
+            "def_vs_sgov_%": ext_r["def_vs_sgov_pct"],
+            "whipsaw_drag_%/yr": ext_r["whipsaw_drag_ppy"],
+            "whipsaw_rate_%": ext_r["whipsaw_rate_pct"],
             "switches_per_yr": round(float(sw_yr), 1),
             "boot_p5_cagr": b_res["boot_cagr_p5"],
             "boot_p50_cagr": b_res["boot_cagr_p50"],

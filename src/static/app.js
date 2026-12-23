@@ -621,7 +621,7 @@
     customStrategy: null,
     visibleStratKeys: null,
     visibleBenchmarks: { TQQQ: true, QQQ: true },
-    activeTab: window.location.hash === "#backtest" ? "backtest" : "telemetry",
+    activeTab: window.location.hash === "#telemetry" ? "telemetry" : "backtest",
     matrixScope: "all",
     showMatrixObjectives: true,
     inspectKey: null,
@@ -690,13 +690,15 @@
     const years = Math.max(1 / 252, n / 252.0);
     const cagr_pct = (Math.pow(Math.max(1e-6, multiple), 1.0 / years) - 1.0) * 100.0;
 
-    // Window peak-to-trough drawdown, Ulcer Index, and distinct drawdown episodes for Burke Ratio
+    // Window peak-to-trough drawdown, Ulcer Index, Burke episodes, and Max Time Under Water
     let peak = eqArr[sIdx];
     let max_dd = 0.0;
     let uiSqSum = 0.0;
     let burkeSqSum = 0.0;
     let inDd = false;
     let curEpisodeMaxDd = 0.0; // positive decimal
+    let curTuw = 0;
+    let max_tuw_days = 0;
     const winLen = Math.max(1, eIdx - sIdx + 1);
 
     for (let i = sIdx; i <= eIdx; i++) {
@@ -709,10 +711,13 @@
           curEpisodeMaxDd = 0.0;
         }
         peak = v;
+        curTuw = 0;
       } else {
         ddDec = (peak - v) / peak;
         inDd = true;
         if (ddDec > curEpisodeMaxDd) curEpisodeMaxDd = ddDec;
+        curTuw++;
+        if (curTuw > max_tuw_days) max_tuw_days = curTuw;
       }
       const ddPct = -ddDec * 100.0;
       if (ddPct < max_dd) max_dd = ddPct;
@@ -721,6 +726,23 @@
     }
     if (inDd && curEpisodeMaxDd > 0.0) {
       burkeSqSum += curEpisodeMaxDd * curEpisodeMaxDd;
+    }
+    const max_tuw_months = max_tuw_days / 21.0;
+
+    // Rolling 252-day (12-month) win rate & worst rolling 12M return
+    let pos_roll_12m_pct = null;
+    let worst_roll_12m_pct = null;
+    if (winLen > 252) {
+      const nRoll = winLen - 252;
+      let posRollCnt = 0;
+      let minR12 = Infinity;
+      for (let k = sIdx; k <= eIdx - 252; k++) {
+        const r12 = eqArr[k + 252] / eqArr[k] - 1.0;
+        if (r12 > 0.0) posRollCnt++;
+        if (r12 < minR12) minR12 = r12;
+      }
+      pos_roll_12m_pct = (posRollCnt / nRoll) * 100.0;
+      worst_roll_12m_pct = minR12 * 100.0;
     }
 
     const ulcer_index_pct = Math.sqrt(uiSqSum / winLen);
@@ -776,7 +798,27 @@
         : -100.0;
     }
 
-    // Best-Year Exclusion CAGR (requires at least 2 distinct calendar years in window)
+    // Worst Calendar Year & Best-Year Exclusion CAGR
+    let worst_year = null;
+    let worst_year_ret_pct = null;
+    if (yrProd.size >= 1) {
+      let hasFullishYr = false;
+      yrCnt.forEach((cnt) => {
+        if (cnt >= 20) hasFullishYr = true;
+      });
+      let worstP = Infinity;
+      yrProd.forEach((p, y) => {
+        if (hasFullishYr && (yrCnt.get(y) || 0) < 20) return;
+        if (p < worstP) {
+          worstP = p;
+          worst_year = y;
+        }
+      });
+      if (worst_year !== null) {
+        worst_year_ret_pct = (worstP - 1.0) * 100.0;
+      }
+    }
+
     let cagr_ex_best_year = null;
     let best_year = null;
     let best_year_ret_pct = null;
@@ -846,6 +888,93 @@
       tqqq_days = n + 1;
     }
 
+    // DEF-Only CAGR (vs SGOV) & Whipsaw Drag (completed blocks <=10d exiting at a loss)
+    let def_only_cagr_pct = null;
+    let def_vs_sgov_pct = null;
+    let def_active_days = 0;
+    let whipsaw_drag_ppy = 0.0;
+    let whipsaw_rate_pct = 0.0;
+    let whipsaw_count = 0;
+
+    if (regimesArr && regimesArr.length > 0) {
+      const assetsArrForBlocks = arguments[5] || null;
+      const normalizeHoldingTickers = (astRaw, fallbackReg) => {
+        if (!astRaw) return fallbackReg;
+        const parts = String(astRaw).split(/[+/]/);
+        const set = new Set();
+        for (let p = 0; p < parts.length; p++) {
+          let clean = parts[p].trim();
+          const pctIdx = clean.indexOf("%");
+          if (pctIdx >= 0) clean = clean.slice(pctIdx + 1).trim();
+          const tk = clean.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          if (tk) set.add(tk);
+        }
+        return set.size > 0 ? Array.from(set).sort().join("+") : fallbackReg;
+      };
+      const sgovEq = state.raw && state.raw.sleeve_eq
+        ? (state.raw.sleeve_eq.SGOV || state.raw.sleeve_eq.BIL || null)
+        : null;
+      let defProd = 1.0;
+      let sgovDefProd = 1.0;
+      for (let i = sIdx + 1; i <= eIdx; i++) {
+        if (regimesArr[i] === "DEF" && regimesArr[i - 1] === "DEF") {
+          const rs = eqArr[i] / eqArr[i - 1] - 1.0;
+          defProd *= Math.max(1e-9, 1.0 + rs);
+          def_active_days++;
+          if (sgovEq && sgovEq[i] && sgovEq[i - 1]) {
+            const rg = sgovEq[i] / sgovEq[i - 1] - 1.0;
+            sgovDefProd *= Math.max(1e-9, 1.0 + rg);
+          }
+        }
+      }
+      if (def_active_days >= 5) {
+        def_only_cagr_pct = defProd > 1e-12
+          ? (Math.pow(defProd, 252.0 / def_active_days) - 1.0) * 100.0
+          : -100.0;
+        if (sgovEq) {
+          const sgovCagr = sgovDefProd > 1e-12
+            ? (Math.pow(sgovDefProd, 252.0 / def_active_days) - 1.0) * 100.0
+            : -100.0;
+          def_vs_sgov_pct = def_only_cagr_pct - sgovCagr;
+        }
+      }
+
+      let bStart = sIdx;
+      let bStartNorm = normalizeHoldingTickers(
+        assetsArrForBlocks ? assetsArrForBlocks[sIdx] : regimesArr[sIdx],
+        regimesArr[sIdx]
+      );
+      let completedCnt = 0;
+      let whipProd = 1.0;
+      for (let j = sIdx + 1; j <= eIdx + 1; j++) {
+        const curNorm = j <= eIdx
+          ? normalizeHoldingTickers(
+              assetsArrForBlocks ? assetsArrForBlocks[j] : regimesArr[j],
+              regimesArr[j]
+            )
+          : null;
+        if (j > eIdx || regimesArr[j] !== regimesArr[bStart] || curNorm !== bStartNorm) {
+          const bEnd = j - 1;
+          if (bEnd < eIdx) {
+            const bDays = bEnd - bStart + 1;
+            const baseEq = bStart > sIdx ? eqArr[bStart - 1] : eqArr[sIdx];
+            const rBlk = baseEq > 0 ? eqArr[bEnd] / baseEq - 1.0 : 0.0;
+            completedCnt++;
+            if (bDays <= 10 && rBlk < 0.0) {
+              whipsaw_count++;
+              whipProd *= Math.max(1e-9, 1.0 + rBlk);
+            }
+          }
+          bStart = j;
+          bStartNorm = curNorm;
+        }
+      }
+      whipsaw_drag_ppy = whipsaw_count > 0
+        ? (Math.pow(whipProd, 1.0 / years) - 1.0) * 100.0
+        : 0.0;
+      whipsaw_rate_pct = completedCnt > 0 ? (whipsaw_count / completedCnt) * 100.0 : 0.0;
+    }
+
     const totalDays = Math.max(1, eIdx - sIdx + 1);
     const pct_tqqq = (tqqq_days / totalDays) * 100.0;
     const pct_qld = (qld_days / totalDays) * 100.0;
@@ -877,6 +1006,18 @@
       cagr_ex_best_year,
       best_year,
       best_year_ret_pct,
+      worst_year,
+      worst_year_ret_pct,
+      max_tuw_days,
+      max_tuw_months,
+      pos_roll_12m_pct,
+      worst_roll_12m_pct,
+      def_only_cagr_pct,
+      def_vs_sgov_pct,
+      def_active_days,
+      whipsaw_drag_ppy,
+      whipsaw_rate_pct,
+      whipsaw_count,
       n_transitions,
       transitions_per_yr,
       pct_tqqq,
@@ -955,8 +1096,8 @@
       jumpBtn.setAttribute(
         "title",
         isBt
-          ? "Return to Regime Telemetry & Charts with your selected strategies"
-          : "Open Backtest Matrix & Strategy Selector tab"
+          ? "Open Regime Telemetry & Charts with your selected strategies"
+          : "Return to Backtest & Strategy Selector tab"
       );
     }
 
@@ -1151,8 +1292,20 @@
       const cagrExBestYr = winM
         ? (winM.cagr_ex_best_year !== null ? winM.cagr_ex_best_year : -Infinity)
         : (s.metrics && s.metrics.cagr_ex_best_year_pct != null ? s.metrics.cagr_ex_best_year_pct : -Infinity);
+      const defOnlyCagr = winM
+        ? (winM.def_only_cagr_pct !== null ? winM.def_only_cagr_pct : -Infinity)
+        : (s.metrics && s.metrics.def_only_cagr_pct != null ? s.metrics.def_only_cagr_pct : -Infinity);
+      const whipsawDrag = winM
+        ? winM.whipsaw_drag_ppy
+        : (s.metrics && s.metrics.whipsaw_drag_ppy != null ? s.metrics.whipsaw_drag_ppy : 0);
+      const maxTuw = winM
+        ? winM.max_tuw_days
+        : (s.metrics && s.metrics.max_tuw_days != null ? s.metrics.max_tuw_days : Infinity);
+      const worstYrRet = winM
+        ? (winM.worst_year_ret_pct !== null ? winM.worst_year_ret_pct : -Infinity)
+        : (s.metrics && s.metrics.worst_year_ret_pct != null ? s.metrics.worst_year_ret_pct : -Infinity);
       const swYr = winM ? parseFloat(winM.transitions_per_yr) : (s.metrics ? s.metrics.transitions_per_yr : 0);
-      return { s, idx, meta, live, cagr, mdd, sharpe, calmar, martin, burke, cagrExBestYr, swYr };
+      return { s, idx, meta, live, cagr, mdd, sharpe, calmar, martin, burke, cagrExBestYr, defOnlyCagr, whipsawDrag, maxTuw, worstYrRet, swYr };
     });
 
     const filtered = enriched.filter(({ s, meta, live }) => {
@@ -1197,6 +1350,10 @@
         if (sortBy === "burke") return b.burke - a.burke;
         if (sortBy === "cagr") return b.cagr - a.cagr;
         if (sortBy === "cagr_ex_best_year") return b.cagrExBestYr - a.cagrExBestYr;
+        if (sortBy === "def_only_cagr") return b.defOnlyCagr - a.defOnlyCagr;
+        if (sortBy === "whipsaw_drag") return b.whipsawDrag - a.whipsawDrag;
+        if (sortBy === "max_tuw") return a.maxTuw - b.maxTuw;
+        if (sortBy === "worst_year_ret") return b.worstYrRet - a.worstYrRet;
         if (sortBy === "sharpe") return b.sharpe - a.sharpe;
         if (sortBy === "mdd") return b.mdd - a.mdd; // less negative is shallower
         if (sortBy === "turnover") return a.swYr - b.swYr;
@@ -1542,6 +1699,10 @@
     martin: "desc",
     cagr_ex_top_n: "desc",
     cagr_ex_best_year: "desc",
+    def_only_cagr: "desc",
+    whipsaw_drag: "desc",
+    max_tuw: "asc",
+    worst_year_ret: "desc",
     pct_tqqq: "desc",
     cagr_h2: "desc",
     boot_p5: "desc",
@@ -1609,6 +1770,48 @@
         ? `CAGR excluding best calendar year (${m.best_year}: ${fmtPct(m.best_year_ret_pct, 2, true)}): ${fmtPct(m.cagr_ex_best_year, 2)}`
         : "Best-Year Exclusion CAGR requires at least 2 calendar years in the active window";
 
+      const hasDef = m.def_only_cagr_pct !== null && m.def_only_cagr_pct !== undefined;
+      const defCls = hasDef
+        ? (m.def_vs_sgov_pct !== null && m.def_vs_sgov_pct < -0.5 ? "neg-val" : (m.def_only_cagr_pct >= 0 ? "pos-val" : "neg-val"))
+        : "";
+      const defVal = hasDef ? fmtPct(m.def_only_cagr_pct, 1, true) : "—";
+      const defSub = hasDef && m.def_vs_sgov_pct !== null
+        ? `vs SGOV ${fmtPct(m.def_vs_sgov_pct, 1, true)}`
+        : (m.def_active_days > 0 ? `${m.def_active_days}d DEF` : "0d DEF");
+      const defTip = hasDef
+        ? `Defensive-Only CAGR across ${m.def_active_days} pure DEF sessions: ${fmtPct(m.def_only_cagr_pct, 2, true)}${m.def_vs_sgov_pct !== null ? ` (Excess vs SGOV over same days: ${fmtPct(m.def_vs_sgov_pct, 2, true)})` : ""}`
+        : "No defensive sleeve sessions in active window";
+
+      const isBench = !hasDef && m.def_active_days === 0 && m.whipsaw_count === 0 && m.n_transitions === 0;
+      const whipCls = isBench
+        ? ""
+        : (m.whipsaw_drag_ppy >= -1.5 ? "pos-val" : (m.whipsaw_drag_ppy >= -3.5 ? "warn-val" : "neg-val"));
+      const whipVal = isBench ? "0.0%/yr" : `${fmtPct(m.whipsaw_drag_ppy, 1, true)}/yr`;
+      const whipSub = isBench ? "0 blks" : `${m.whipsaw_rate_pct.toFixed(0)}% ≤10d (${m.whipsaw_count})`;
+      const whipTip = isBench
+        ? "Passive buy-and-hold benchmark (0 switches / 0 whipsaws)"
+        : `Annualized geometric drag from ${m.whipsaw_count} losing short-lived blocks (≤10 trading days): ${fmtPct(m.whipsaw_drag_ppy, 2, true)}/yr (${m.whipsaw_rate_pct.toFixed(1)}% of completed blocks)`;
+
+      const tuwCls = m.max_tuw_days <= 378 ? "pos-val" : (m.max_tuw_days > 756 ? "warn-val" : "");
+      const tuwVal = m.max_tuw_days >= 21 ? `${m.max_tuw_months.toFixed(1)}m` : `${m.max_tuw_days}d`;
+      const tuwSub = `${m.max_tuw_days}d`;
+      const tuwTip = `Max Time Under Water: ${m.max_tuw_days} consecutive trading days (~${m.max_tuw_months.toFixed(1)} months) spent below prior equity peak`;
+
+      const hasWorstYr = m.worst_year_ret_pct !== null && m.worst_year_ret_pct !== undefined;
+      const worstYrCls = hasWorstYr
+        ? (m.worst_year_ret_pct >= 0 ? "pos-val" : (m.worst_year_ret_pct >= -20.0 ? "warn-val" : "neg-val"))
+        : "";
+      const worstYrVal = hasWorstYr ? fmtPct(m.worst_year_ret_pct, 1, true) : "—";
+      const roll12Tag = m.pos_roll_12m_pct !== null && m.pos_roll_12m_pct !== undefined
+        ? ` · ${m.pos_roll_12m_pct.toFixed(0)}% 12M+`
+        : "";
+      const worstYrSub = `${m.worst_year || "—"}${roll12Tag}`;
+      const worstYrTip = [
+        hasWorstYr ? `Worst Calendar Year: ${m.worst_year} (${fmtPct(m.worst_year_ret_pct, 2, true)})` : "Worst Calendar Year: N/A",
+        m.pos_roll_12m_pct !== null ? `Rolling 12-Month (252d) Win Rate: ${m.pos_roll_12m_pct.toFixed(1)}% positive` : "Rolling 12M requires > 252 sessions",
+        m.worst_roll_12m_pct !== null ? `Worst Rolling 12-Month Stretch: ${fmtPct(m.worst_roll_12m_pct, 2, true)}` : "",
+      ].filter(Boolean).join("\n");
+
       return `
           <td class="num ${burkeCls}" title="Burke Ratio: CAGR / sqrt(sum of squared distinct drawdown episodes) = ${m.burke.toFixed(2)}">${m.burke.toFixed(2)}</td>
           <td class="num ${martinCls}" title="Martin Ratio (Ulcer Performance Index) = ${m.martin.toFixed(2)} · Ulcer Index = ${m.ulcer_index_pct.toFixed(2)}%">
@@ -1622,6 +1825,22 @@
           <td class="num ${exBestYrCls}" title="${exBestYrTip}">
             ${exBestYrVal}
             <div class="sub-block-stat">${exBestYrSub}</div>
+          </td>
+          <td class="num ${defCls}" title="${defTip}">
+            ${defVal}
+            <div class="sub-block-stat">${defSub}</div>
+          </td>
+          <td class="num ${whipCls}" title="${whipTip}">
+            ${whipVal}
+            <div class="sub-block-stat">${whipSub}</div>
+          </td>
+          <td class="num ${tuwCls}" title="${tuwTip}">
+            ${tuwVal}
+            <div class="sub-block-stat">${tuwSub}</div>
+          </td>
+          <td class="num ${worstYrCls}" title="${worstYrTip}">
+            ${worstYrVal}
+            <div class="sub-block-stat">${worstYrSub}</div>
           </td>`;
     };
 
@@ -1792,6 +2011,10 @@
           martin: m.martin,
           cagr_ex_top_n: m.cagr_ex_top_n,
           cagr_ex_best_year: m.cagr_ex_best_year,
+          def_only_cagr: m.def_only_cagr_pct,
+          whipsaw_drag: m.whipsaw_drag_ppy,
+          max_tuw: m.max_tuw_days,
+          worst_year_ret: m.worst_year_ret_pct,
           switches: m.n_transitions,
           pct_tqqq: m.pct_tqqq,
           cagr_h2: m.cagr_h2,
@@ -1885,6 +2108,10 @@
           martin: bmT.martin,
           cagr_ex_top_n: bmT.cagr_ex_top_n,
           cagr_ex_best_year: bmT.cagr_ex_best_year,
+          def_only_cagr: null,
+          whipsaw_drag: 0.0,
+          max_tuw: bmT.max_tuw_days,
+          worst_year_ret: bmT.worst_year_ret_pct,
           switches: 0,
           pct_tqqq: 100.0,
           cagr_h2: bmT.cagr_h2,
@@ -1960,6 +2187,10 @@
           martin: bmQ.martin,
           cagr_ex_top_n: bmQ.cagr_ex_top_n,
           cagr_ex_best_year: bmQ.cagr_ex_best_year,
+          def_only_cagr: null,
+          whipsaw_drag: 0.0,
+          max_tuw: bmQ.max_tuw_days,
+          worst_year_ret: bmQ.worst_year_ret_pct,
           switches: 0,
           pct_tqqq: null,
           cagr_h2: bmQ.cagr_h2,
@@ -1993,7 +2224,7 @@
     if (rowItems.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="21" class="loading-cell">
+          <td colspan="25" class="loading-cell">
             No strategies match the current search or filter scope.
             <button type="button" class="roster-mini-btn" id="matrixEmptyResetBtn" style="margin-left:8px;">Reset Search &amp; Filters</button>
           </td>
@@ -3572,6 +3803,10 @@
       burke: { col: "burke", dir: "desc" },
       cagr: { col: "cagr", dir: "desc" },
       cagr_ex_best_year: { col: "cagr_ex_best_year", dir: "desc" },
+      def_only_cagr: { col: "def_only_cagr", dir: "desc" },
+      whipsaw_drag: { col: "whipsaw_drag", dir: "desc" },
+      max_tuw: { col: "max_tuw", dir: "asc" },
+      worst_year_ret: { col: "worst_year_ret", dir: "desc" },
       sharpe: { col: "sharpe", dir: "desc" },
       mdd: { col: "max_dd", dir: "desc" },
       turnover: { col: "switches", dir: "asc" },

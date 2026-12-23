@@ -22,9 +22,11 @@ from src.overfitting_guards import (
 from src.synthetic_generator import generate_synthetic_levered, stitch_real_and_synthetic
 from src.tqqq_def_2step_backtest import (
     compute_best_year_exclusion_cagr,
+    compute_def_and_whipsaw_telemetry,
     compute_extended_risk_metrics_numba,
     compute_full_risk_telemetry,
     compute_metrics_numba,
+    compute_tuw_and_roll12m_numba,
     precompute_signal_features,
     simulate_2state_extended_numba,
 )
@@ -321,6 +323,80 @@ class TestExtendedRiskMetrics(unittest.TestCase):
         self.assertLessEqual(tel["cagr_ex_top5_pct"], round(headline_cagr, 2))
         self.assertIsNotNone(tel["cagr_ex_best_year_pct"])
         self.assertIn(tel["best_year"], {"2020", "2021", "2022", "2023"})
+
+    def test_tuw_rolling12m_and_worst_year(self):
+        # Episode 1 underwater: 3 days (indices 1,2,3 < 100), recovered at index 4 (105)
+        # Episode 2 underwater (tail): 5 days (indices 5..9 < 105)
+        short_eq = np.array([100.0, 98.0, 95.0, 99.0, 105.0, 104.0, 102.0, 101.0, 103.0, 104.5], dtype=np.float64)
+        tuw, pos_r12, worst_r12 = compute_tuw_and_roll12m_numba(short_eq)
+        self.assertEqual(tuw, 5)
+        self.assertTrue(math.isnan(pos_r12))
+        self.assertTrue(math.isnan(worst_r12))
+
+        # 2 calendar years (252d each): 2022 loses -20%, 2023 gains +50%, plus a 2-day 2021 stub losing -30%
+        r22 = (0.80 ** (1.0 / 252.0)) - 1.0
+        r23 = (1.50 ** (1.0 / 252.0)) - 1.0
+        rets = np.concatenate([[-0.15, -0.18], np.full(252, r22), np.full(252, r23)])
+        eq = np.concatenate([[1.0], np.cumprod(1.0 + rets)])
+        dates = (
+            ["2021-12-29", "2021-12-30", "2021-12-31"]
+            + [f"2022-06-{(i % 28) + 1:02d}" for i in range(252)]
+            + [f"2023-06-{(i % 28) + 1:02d}" for i in range(252)]
+        )
+        by = compute_best_year_exclusion_cagr(eq, dates)
+        # Stub year 2021 (only 2 days < 20) must be ignored in favor of full year 2022 (-20%)
+        self.assertEqual(by["worst_year"], "2022")
+        self.assertAlmostEqual(by["worst_year_ret_pct"], -20.0, places=1)
+
+        _, pos_12, worst_12 = compute_tuw_and_roll12m_numba(eq)
+        self.assertGreater(pos_12, 0.0)
+        self.assertLess(pos_12, 100.0)
+        self.assertLess(worst_12, -19.0)
+
+    def test_def_only_cagr_and_whipsaw_drag(self):
+        # Build 30-day curve with 4 blocks (plus basket %-weight drift inside Block 3):
+        # Block 1 (idx 0..9, 10d, TQQQ): +10% (winning short block -> NOT whipsaw)
+        # Block 2 (idx 10..14, 5d, DEF·XLU): -5% total; idx 10 is transition-in day from TQQQ, idx 11..14 are 4 pure DEF days
+        # Block 3 (idx 15..26, 12d, DEF·55% TLT + 45% IEF drifting to 50% TLT + 50% IEF): -4% total (same tickers -> 1 block of 12d > 10d -> NOT whipsaw!)
+        # Block 4 (idx 27..29, 3d, TQQQ, still open at end): -3% (open tail block -> NOT whipsaw)
+        regimes = ["TQQQ"] * 10 + ["DEF"] * 5 + ["DEF"] * 12 + ["TQQQ"] * 3
+        assets = (
+            ["TQQQ"] * 10
+            + ["XLU"] * 5
+            + ["55% TLT + 45% IEF"] * 6
+            + ["50% TLT + 50% IEF"] * 6
+            + ["TQQQ"] * 3
+        )
+
+        rets = np.zeros(29, dtype=np.float64)
+        # idx 1..9 (9 returns in Block 1): +10%
+        rets[0:9] = (1.10 ** (1.0 / 9.0)) - 1.0
+        # idx 10..14 (5 returns in Block 2, DEF): -5%
+        r_b2 = (0.95 ** (1.0 / 5.0)) - 1.0
+        rets[9:14] = r_b2
+        # idx 15..26 (12 returns in Block 3, DEF): -4%
+        rets[14:26] = (0.96 ** (1.0 / 12.0)) - 1.0
+        # idx 27..29 (3 returns in Block 4, open tail): -3%
+        rets[26:29] = (0.97 ** (1.0 / 3.0)) - 1.0
+
+        eq = np.concatenate([[1.0], np.cumprod(1.0 + rets)])
+        # SGOV earns +4%/yr steady across all days
+        r_sgov = (1.04 ** (1.0 / 252.0)) - 1.0
+        sgov_eq = np.concatenate([[1.0], np.cumprod(1.0 + np.full(29, r_sgov))])
+
+        dw = compute_def_and_whipsaw_telemetry(eq, regimes=regimes, assets=assets, sgov_eq=sgov_eq)
+        # 16 pure DEF days (idx 11..26: 4 days of Block 2 + 12 days of Block 3, excluding transition-in idx 10)
+        self.assertEqual(dw["def_active_days"], 16)
+        pure_def_factor = ((1.0 + r_b2) ** 4) * 0.96
+        expected_def_cagr = ((pure_def_factor ** (252.0 / 16.0)) - 1.0) * 100.0
+        self.assertAlmostEqual(dw["def_only_cagr_pct"], round(expected_def_cagr, 2), places=2)
+        self.assertAlmostEqual(dw["def_vs_sgov_pct"], round(expected_def_cagr - 4.0, 2), places=1)
+
+        # Weight drift inside Block 3 stays 1 block (12d), so still 1 whipsaw out of 3 completed blocks (33.3%)
+        self.assertEqual(dw["whipsaw_count"], 1)
+        self.assertAlmostEqual(dw["whipsaw_rate_pct"], 33.3, places=1)
+        expected_drag = ((0.95 ** (252.0 / 29.0)) - 1.0) * 100.0
+        self.assertAlmostEqual(dw["whipsaw_drag_ppy"], round(expected_drag, 2), places=2)
 
 
 if __name__ == "__main__":

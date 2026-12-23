@@ -238,6 +238,7 @@ def build_strategy_payload(
     precomputed_rob: Optional[Dict[str, Any]] = None,
     regimes_override: Optional[List[str]] = None,
     assets_override: Optional[List[str]] = None,
+    sgov_eq: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Build complete serialized timeline, switch events, contiguous blocks, KPI metrics, and robustness stats."""
     loc0 = start_idx + 1
@@ -329,7 +330,20 @@ def build_strategy_payload(
 
     n_reg_switches = sum(1 for s in switches if s["is_regime_switch"])
     tot_ret, cagr, max_dd, sharpe, sortino, calmar = compute_metrics_numba(eq, n_reg_switches)
-    ext_risk = compute_full_risk_telemetry(eq, dates, top_n=10)
+
+    sgov_series = sgov_eq
+    if sgov_series is None and close_mat is not None and open_mat is not None:
+        cash_tk = "SGOV" if "SGOV" in asset_names else ("BIL" if "BIL" in asset_names else None)
+        if cash_tk is not None:
+            c_idx = asset_names.index(cash_tk)
+            o0 = float(open_mat[loc0, c_idx])
+            if o0 <= 0:
+                o0 = float(close_mat[loc0, c_idx]) if close_mat[loc0, c_idx] > 0 else 1.0
+            sgov_series = close_mat[loc0 : loc0 + m, c_idx] / o0
+
+    ext_risk = compute_full_risk_telemetry(
+        eq, dates, top_n=10, regimes=regimes, assets=assets, sgov_eq=sgov_series
+    )
 
     split_idx = (
         next((idx for idx, d in enumerate(dates) if d >= "2010-02-11"), m // 2)
@@ -473,6 +487,18 @@ def build_strategy_payload(
             "cagr_ex_best_year_pct": ext_risk["cagr_ex_best_year_pct"],
             "best_year": ext_risk["best_year"],
             "best_year_ret_pct": ext_risk["best_year_ret_pct"],
+            "worst_year": ext_risk["worst_year"],
+            "worst_year_ret_pct": ext_risk["worst_year_ret_pct"],
+            "max_tuw_days": ext_risk["max_tuw_days"],
+            "max_tuw_months": ext_risk["max_tuw_months"],
+            "pos_roll_12m_pct": ext_risk["pos_roll_12m_pct"],
+            "worst_roll_12m_pct": ext_risk["worst_roll_12m_pct"],
+            "def_only_cagr_pct": ext_risk["def_only_cagr_pct"],
+            "def_vs_sgov_pct": ext_risk["def_vs_sgov_pct"],
+            "def_active_days": ext_risk["def_active_days"],
+            "whipsaw_drag_ppy": ext_risk["whipsaw_drag_ppy"],
+            "whipsaw_rate_pct": ext_risk["whipsaw_rate_pct"],
+            "whipsaw_count": ext_risk["whipsaw_count"],
             "n_transitions": int(n_reg_switches),
             "n_total_trades": len(switches),
             "transitions_per_yr": round(n_reg_switches / years, 1),
@@ -656,6 +682,8 @@ class DashboardEngine:
             self.feats,
             is_3state=True,
             params_summary={"mode": "3-State 1-Step", "t2q_rvol": 18.0, "q2d_rvol": 36.0, "q2t_rvol": 14.0, "d2q_rvol": 25.0},
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
             precomputed_rob=self.perm_report.get("3state_orig"),
         )
 
@@ -681,6 +709,8 @@ class DashboardEngine:
             self.feats,
             is_3state=True,
             params_summary={"mode": "3-State Multi-Step", "t2q_rvol": 18.0, "q2d_rvol": 36.0, "q2t_rvol": 14.0, "d2q_rvol": 25.0},
+            close_mat=self.close_mat,
+            open_mat=self.open_mat,
             precomputed_rob=self.perm_report.get("3state_multi"),
         )
 
@@ -1387,6 +1417,18 @@ class DashboardEngine:
                         "cagr_ex_best_year_pct": t_ext["cagr_ex_best_year_pct"],
                         "best_year": t_ext["best_year"],
                         "best_year_ret_pct": t_ext["best_year_ret_pct"],
+                        "worst_year": t_ext["worst_year"],
+                        "worst_year_ret_pct": t_ext["worst_year_ret_pct"],
+                        "max_tuw_days": t_ext["max_tuw_days"],
+                        "max_tuw_months": t_ext["max_tuw_months"],
+                        "pos_roll_12m_pct": t_ext["pos_roll_12m_pct"],
+                        "worst_roll_12m_pct": t_ext["worst_roll_12m_pct"],
+                        "def_only_cagr_pct": None,
+                        "def_vs_sgov_pct": None,
+                        "def_active_days": 0,
+                        "whipsaw_drag_ppy": 0.0,
+                        "whipsaw_rate_pct": 0.0,
+                        "whipsaw_count": 0,
                         "n_transitions": 0,
                         "transitions_per_yr": 0.0,
                         "pct_tqqq": 100.0,
@@ -1418,6 +1460,18 @@ class DashboardEngine:
                         "cagr_ex_best_year_pct": q_ext["cagr_ex_best_year_pct"],
                         "best_year": q_ext["best_year"],
                         "best_year_ret_pct": q_ext["best_year_ret_pct"],
+                        "worst_year": q_ext["worst_year"],
+                        "worst_year_ret_pct": q_ext["worst_year_ret_pct"],
+                        "max_tuw_days": q_ext["max_tuw_days"],
+                        "max_tuw_months": q_ext["max_tuw_months"],
+                        "pos_roll_12m_pct": q_ext["pos_roll_12m_pct"],
+                        "worst_roll_12m_pct": q_ext["worst_roll_12m_pct"],
+                        "def_only_cagr_pct": None,
+                        "def_vs_sgov_pct": None,
+                        "def_active_days": 0,
+                        "whipsaw_drag_ppy": 0.0,
+                        "whipsaw_rate_pct": 0.0,
+                        "whipsaw_count": 0,
                         "n_transitions": 0,
                         "transitions_per_yr": 0.0,
                         "pct_tqqq": 0.0,

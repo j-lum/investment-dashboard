@@ -526,29 +526,42 @@ def update_robustness_report_with_anti_overfit() -> None:
     w_b2[np.arange(len(st_b2)), ast_b2] = 1.0
     rsn_b2 = [""] * len(st_b2)
 
-    eq_e2, w_e2, _, _, _ = run_dual_engine_strategy(
+    eq_e2, w_e2, reg_e2_all, ast_e2_all, _ = run_dual_engine_strategy(
         s_idx, close_mat, open_mat, asset_names, "N2", st_n2, ast_n2, rsn_n2, False, "N3", st_n3, ast_n3, rsn_n3, True
     )
-    eq_e4, w_e4, _, _, _ = run_dual_engine_strategy(
+    eq_e4, w_e4, reg_e4_all, ast_e4_all, _ = run_dual_engine_strategy(
         s_idx, close_mat, open_mat, asset_names, "B2", st_b2, ast_b2, rsn_b2, False, "N3", st_n3, ast_n3, rsn_n3, True
     )
 
     m_len = len(eq_n2)
+    cash_tk = "SGOV" if "SGOV" in px_c.columns else "BIL"
+    sgov_eq = px_c[cash_tk].values[loc0:] / px_o[cash_tk].values[loc0]
+    reg_n2_seq = ["TQQQ" if int(st_n2[loc0 + j - 1]) == 1 else "DEF" for j in range(m_len)]
+    ast_n2_seq = [asset_names[int(ast_n2[loc0 + j - 1])] for j in range(m_len)]
+    reg_n3_seq = ["TQQQ" if int(st_n3[loc0 + j - 1]) == 2 else ("QLD" if int(st_n3[loc0 + j - 1]) == 1 else "DEF") for j in range(m_len)]
+    ast_n3_seq = [asset_names[int(ast_n3[loc0 + j - 1])] for j in range(m_len)]
+    reg_e2_seq = [reg_e2_all[loc0 + j - 1] for j in range(m_len)]
+    ast_e2_seq = [ast_e2_all[loc0 + j - 1] for j in range(m_len)]
+    reg_e4_seq = [reg_e4_all[loc0 + j - 1] for j in range(m_len)]
+    ast_e4_seq = [ast_e4_all[loc0 + j - 1] for j in range(m_len)]
+
     ret_mat = close_mat[loc0:] / close_mat[loc0 - 1 : -1] - 1.0
     rng = np.random.default_rng(42)
 
     entries = [
-        ("2state_oos_pure_vr60", "OOS-Pure VR60 Weekly (N2)", "Anti-Overfit Zero-Buf", eq_n2, w_n2, 0.981, 0.822, -53.94, 5.1),
-        ("3state_synth_qld", "Synth-1st Structural QLD (N3)", "Anti-Overfit Zero-Buf", eq_n3, w_n3, 0.977, 0.823, -51.76, 6.2),
-        ("dual_engine_e2", "Dual-Engine Anti-Overfit (N2+N3)", "Dual-Engine Ensemble", eq_e2, w_e2, 0.934, 0.824, -47.46, 5.7),
-        ("dual_engine_e4", "Dual-Engine Max-Ret + QLD (B2+N3)", "Dual-Engine Ensemble", eq_e4, w_e4, 0.938, 0.848, -47.14, 5.9),
+        ("2state_oos_pure_vr60", "OOS-Pure VR60 Weekly (N2)", "Anti-Overfit Zero-Buf", eq_n2, w_n2, reg_n2_seq, ast_n2_seq, 0.981, 0.822, -53.94, 5.1),
+        ("3state_synth_qld", "Synth-1st Structural QLD (N3)", "Anti-Overfit Zero-Buf", eq_n3, w_n3, reg_n3_seq, ast_n3_seq, 0.977, 0.823, -51.76, 6.2),
+        ("dual_engine_e2", "Dual-Engine Anti-Overfit (N2+N3)", "Dual-Engine Ensemble", eq_e2, w_e2, reg_e2_seq, ast_e2_seq, 0.934, 0.824, -47.46, 5.7),
+        ("dual_engine_e4", "Dual-Engine Max-Ret + QLD (B2+N3)", "Dual-Engine Ensemble", eq_e4, w_e4, reg_e4_seq, ast_e4_seq, 0.938, 0.848, -47.14, 5.9),
     ]
 
     new_rows = []
     block_starts = np.arange(0, m_len, 20)
-    for key, name, fam, eq, w_mat, stab, noise_ret, worst_ndd, sw_yr in entries:
+    for key, name, fam, eq, w_mat, reg_seq, ast_seq, stab, noise_ret, worst_ndd, sw_yr in entries:
         t_ret, cagr, mdd, shp, _, cal = compute_metrics_numba(eq, int(sw_yr * 26.5))
-        ext_r = compute_full_risk_telemetry(eq, all_dates[loc0:], top_n=10)
+        ext_r = compute_full_risk_telemetry(
+            eq, all_dates[loc0:], top_n=10, regimes=reg_seq, assets=ast_seq, sgov_eq=sgov_eq
+        )
         bc, bd, bcal, bmk = bootstrap_strategy_returns_numba(eq, tqqq_eq, 20, 1000, True, 42)
         b_res = summarize_bootstrap_results(bc, bd, bcal, bmk)
         dsr_res = compute_psr_and_dsr(eq, n_trials_evaluated=1500)
@@ -589,6 +602,14 @@ def update_robustness_report_with_anti_overfit() -> None:
             "cagr_ex_top10_%": ext_r["cagr_ex_top10_pct"],
             "cagr_ex_best_yr_%": ext_r["cagr_ex_best_year_pct"],
             "best_year": ext_r["best_year"],
+            "worst_year": ext_r["worst_year"],
+            "worst_year_ret_%": ext_r["worst_year_ret_pct"],
+            "max_tuw_days": ext_r["max_tuw_days"],
+            "pos_roll_12m_%": ext_r["pos_roll_12m_pct"],
+            "def_only_cagr_%": ext_r["def_only_cagr_pct"],
+            "def_vs_sgov_%": ext_r["def_vs_sgov_pct"],
+            "whipsaw_drag_%/yr": ext_r["whipsaw_drag_ppy"],
+            "whipsaw_rate_%": ext_r["whipsaw_rate_pct"],
             "switches_per_yr": round(float(sw_yr), 1),
             "boot_p5_cagr": b_res["boot_cagr_p5"],
             "boot_p50_cagr": b_res["boot_cagr_p50"],
