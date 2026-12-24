@@ -1,38 +1,38 @@
 {
-  "timestamp": "2026-12-23T10:30:00.180133+00:00",
-  "latest_market_date": "2026-12-21",
+  "timestamp": "2026-12-24T01:44:32.093149+00:00",
+  "latest_market_date": "2026-12-22",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
-  "has_change": true,
-  "action": "DEFENSIVE ROTATION: Switch TLT -> XLU",
-  "instruction": "At next market open, rotate defensive sleeve: sell TLT and buy 100% XLU.",
+  "has_change": false,
+  "action": "MAINTAIN HOLDING: 100% XLU (DEF)",
+  "instruction": "No action required. Keep existing 100% position in XLU.",
   "current_state": {
     "regime": "DEF",
-    "asset": "TLT"
+    "asset": "XLU"
   },
   "next_state": {
     "regime": "DEF",
     "asset": "XLU",
-    "trigger_reason": "DEF Sleeve Rotation (TLT -> XLU, 5d Re-Rank)"
+    "trigger_reason": ""
   },
   "active_block": {
-    "block_id": 262,
-    "start_date": "2026-12-15",
-    "days_active": 5,
-    "return_pct": -2.11,
-    "tqqq_return_pct": 22.99,
-    "alpha_vs_tqqq_pct": -25.1,
-    "trigger_reason": "DEF Sleeve Rotation (XLU -> TLT, 5d Re-Rank)"
+    "block_id": 263,
+    "start_date": "2026-12-22",
+    "days_active": 1,
+    "return_pct": 0.13,
+    "tqqq_return_pct": -3.89,
+    "alpha_vs_tqqq_pct": 4.02,
+    "trigger_reason": "DEF Sleeve Rotation (TLT -> XLU, 5d Re-Rank)"
   },
   "actual_era_stats": {
     "all_blocks": {
-      "count": 154,
-      "wins": 80,
+      "count": 155,
+      "wins": 81,
       "losses": 74,
-      "win_rate": 51.9,
-      "avg_win": 15.04,
+      "win_rate": 52.3,
+      "avg_win": 14.86,
       "avg_loss": -3.88,
-      "payoff": 3.87
+      "payoff": 3.83
     },
     "tqqq_blocks": {
       "count": 42,
@@ -44,13 +44,13 @@
       "payoff": 4.34
     },
     "def_blocks": {
-      "count": 112,
-      "wins": 53,
+      "count": 113,
+      "wins": 54,
       "losses": 59,
-      "win_rate": 47.3,
-      "avg_win": 3.41,
+      "win_rate": 47.8,
+      "avg_win": 3.35,
       "avg_loss": -2.65,
-      "payoff": 1.29
+      "payoff": 1.26
     }
   }
 }
