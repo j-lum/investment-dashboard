@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-24T01:44:32.093149+00:00",
-  "latest_market_date": "2026-12-22",
+  "timestamp": "2026-12-25T01:37:52.916887+00:00",
+  "latest_market_date": "2026-12-23",
   "strategy_key": "2state_weekly_rot",
   "strategy_name": "2-State Weekly DEF Rotation (TQQQ <-> DEF)",
   "has_change": false,
@@ -18,10 +18,10 @@
   "active_block": {
     "block_id": 263,
     "start_date": "2026-12-22",
-    "days_active": 1,
-    "return_pct": 0.13,
-    "tqqq_return_pct": -3.89,
-    "alpha_vs_tqqq_pct": 4.02,
+    "days_active": 2,
+    "return_pct": 0.73,
+    "tqqq_return_pct": -0.49,
+    "alpha_vs_tqqq_pct": 1.22,
     "trigger_reason": "DEF Sleeve Rotation (TLT -> XLU, 5d Re-Rank)"
   },
   "actual_era_stats": {
@@ -48,9 +48,9 @@
       "wins": 54,
       "losses": 59,
       "win_rate": 47.8,
-      "avg_win": 3.35,
+      "avg_win": 3.36,
       "avg_loss": -2.65,
-      "payoff": 1.26
+      "payoff": 1.27
     }
   }
 }
